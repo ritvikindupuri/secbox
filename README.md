@@ -175,194 +175,89 @@ Reply with "SecBox Dot online" and list the quick commands I can send you.
 
 ---
 
-## Complete Usage Guide (Every Way to Use SecBox)
+## Usage Guide (Talking to `SecBox Dot`)
 
-### 1. Nightly & On-Demand Cloud Audits (GitHub Actions Web & Mobile)
-1. Open `https://github.com/<YOUR_USERNAME>/secbox` in a browser or the **GitHub Mobile** app.
-2. Tap/click the **Actions** tab → **Nightly Cyber Agent Audit**.
-3. Click **Run workflow** (leave branch set to `main`):
-   * Leave `dry_run` unchecked to run the full sandbox baseline (`checkov`, `trivy`, `bandit`) + Gemini agent fixes (when `GEMINI_API_KEY` is set).
-   * Optionally set `role` (e.g., `container-sec`) and `task_prompt` for an ad-hoc targeted scan.
-4. Click the green **Run workflow** button, refresh after ~5 seconds, and open the run to watch live logs.
-5. Scroll to **Artifacts** → download **`cyber-audit-reports`** (contains Markdown reports, baseline outputs, and `latest.sarif`).
-6. Open the **Security** tab → **Code scanning** to browse imported `latest.sarif` alerts, and open **Pull requests** to review/merge draft fix PRs.
+Once **`SecBox Dot`** is configured and initialized in your ChatGPT mobile or web app, you interact with SecBox exclusively using plain, natural-language prompts—no terminal commands required.
 
 ---
 
-### 2. Conversational Phone Control (`SecBox Dot` in ChatGPT App)
-Open **`SecBox Dot`** in ChatGPT on iOS/Android and text or voice-dictate any of these:
-* *"Run a `container-sec` audit on `labs/vulnerable-stack/container` and open a draft fix PR."* → Dispatches `triggerCyberAudit`.
-* *"Check the last 3 audit runs — did anything fail?"* → Calls `listAuditRuns` and summarizes results.
-* *"What security fix PRs are waiting for my review?"* → Calls `listAgentPullRequests` and summarizes diffs.
-* *"Queue an `ai-sec` review of `mock_mcp_server.py` for tonight."* → Logs a structured task via `createCyberTaskIssue`.
+### 1. Run Cloud, Container & AI Security Audits
+Ask `SecBox Dot` to audit a target repository, IaC stack, container setup, or AI/MCP tool server and draft fixes:
+
+* **Cloud & IAM Security (`cloud-sec`):**
+  > *"Run a cloud security audit on our Terraform configs, flag any wildcard IAM permissions or public exposure, and open a draft PR with least-privilege fixes."*
+* **Container & Kubernetes Security (`container-sec`):**
+  > *"Scan the Dockerfiles and Kubernetes manifests in the benchmark lab for root containers, privileged flags, and host socket mounts, then draft hardened replacements."*
+* **AI & MCP Security (`ai-sec`):**
+  > *"Audit our MCP tool server for command injection, path traversal, hardcoded secrets, and indirect prompt injection, and propose a patched version."*
+* **Full Stack Sweep:**
+  > *"Run tonight's full security audit across Cloud, Container, and AI Security on main and notify me when the draft PRs are ready."*
 
 ---
 
-### 3. Interactive Cloud Sessions From Your Phone (GitHub Codespaces)
-1. Open `https://github.com/<YOUR_USERNAME>/secbox` on your phone/laptop browser.
-2. Tap **`<> Code`** → **Codespaces** → **Create codespace on main**.
-3. Wait for `.devcontainer/devcontainer.json` to finish provisioning Docker-in-Docker, Node.js, Python, Tailscale, T3 Code, and Gemini CLI.
-4. In the Codespace terminal, launch T3 Code over Tailscale:
-   ```bash
-   docker build -t cyber-toolbox:latest -f docker/Dockerfile.cyber-toolbox docker
-   sudo tailscale up
-   t3 up --lan && t3 pair --tailscale
-   ```
-5. Scan or tap the pairing link to steer agents from your phone.
+### 2. Run Red, Blue & Purple Team Workflows
+* **Red Team (`red-team` — authorized targets only):**
+  > *"Map the attack surface of our authorized internal lab domain and verify if any high-severity endpoints are exposed."*
+* **Blue Team (`blue-team`):**
+  > *"Draft least-privilege Falco detection rules to catch unexpected interactive shells or Docker socket access inside our containers."*
+* **Purple Team (`purple-team`):**
+  > *"Run a safe container-isolation verification drill in an offline sandbox to confirm capability drops and no-new-privileges are enforced."*
 
 ---
 
-### 4. Unified Multi-Agent Control Plane (T3 Code + Tailscale Mesh on VPS / WSL2)
-1. Install the **Tailscale** app on your phone and log into your tailnet.
-2. On your host, run `t3 pair --tailscale` (or let `t3code.service` run permanently via `systemd`).
-3. Open `https://<hostname>.<tailnet>.ts.net` on your phone browser or scan the `t3code://pair` QR code in the T3 Code app.
-4. From T3 Code you can:
-   * Run **Gemini CLI** and **Antigravity (`agy`)** side-by-side in separate Git worktrees.
-   * Monitor live terminal output, review code diffs, and approve/abort steps remotely.
+### 3. Check Live Runs, Findings & SARIF Reports
+Check progress or ask for plain-English summaries of scan results anytime from your phone:
+
+* **Live Run Status:**
+  > *"Check the status of the latest audit run—is it still running or did anything fail?"*
+* **Recent History:**
+  > *"Summarize the last 5 security runs and tell me which checks passed or errored."*
+* **Findings Breakdown:**
+  > *"What were the highest-severity Cloud and Container security findings from the latest run?"*
 
 ---
 
-### 5. Remote & Headless Antigravity Control (`agy`)
-* **Browser Remote Control (No Tailscale Required):**
-  ```bash
-  agy remote-control start --name secbox
-  ```
-  Then open `antigravity.google.com` on your phone or laptop browser to steer the active host session.
-* **Headless Single-Prompt & Streaming Scripting:**
-  ```bash
-  agy -p "Audit labs/vulnerable-stack/terraform/main.tf and output least-privilege fixes." --output-format text
-  agy -p "Summarize findings in reports/latest.sarif." --output-format stream-json
-  ```
+### 4. Review & Manage Agent Fix Pull Requests
+Inspect code remediations generated by Gemini CLI in isolated branches before merging:
+
+* **List Pending Fixes:**
+  > *"What security fix PRs are currently open and waiting for my review?"*
+* **Risk & Diff Summary:**
+  > *"Summarize the changes in the container hardening PR—did it break any ports or startup commands?"*
+* **Targeted Follow-Up:**
+  > *"Re-run the AI security audit in dry-run mode to verify our scope rules before I merge."*
 
 ---
 
-### 6. Headless Gemini CLI (`gemini --headless -p`)
-Run standalone non-interactive audits directly using your free Google AI Studio key (`gemini-4-hydrogen`):
-```bash
-GEMINI_API_KEY="AIza..." gemini --headless -p "Read agents/AGENTS.md, inspect labs/vulnerable-stack/ai-mcp/mock_mcp_server.py, and write a patch removing command injection and hardcoded secrets." --model gemini-4-hydrogen
-```
+### 5. Queue Tasks for Overnight Execution
+Brainstorm work during the day and queue it cleanly into GitHub Issues for your overnight runs:
+
+* **Queue a Future Audit:**
+  > *"Queue a cloud security task for tonight to check our S3 bucket policies and SSH security group rules."*
+* **Queue a Detection Rule Task:**
+  > *"Log an issue for Blue Team to write YARA and Falco rules for suspicious outbound curl activity from worker containers."*
 
 ---
 
-### 7. VPN-Less Zero-Trust Web Access (Cloudflare Tunnel Alternative)
-If you host on a home PC / WSL2 / VPS and prefer **no VPN client** on your phone:
-```bash
-cloudflared tunnel --url http://127.0.0.1:8090
-```
-For permanent access, bind T3 Code or `ntfy` to a named **Cloudflare Tunnel** protected by **Cloudflare Zero Trust Access** (Google/GitHub OTP login, free for up to 50 users).
+### 6. Request Offline Sandboxes, MicroVMs & GPU Bursts
+Tell `SecBox Dot` when a task needs stricter isolation or extra compute:
+
+* **Strict Offline Isolation:**
+  > *"Run the AI security audit inside an offline zero-network sandbox so nothing can make outbound calls."*
+* **KVM MicroVM Isolation:**
+  > *"Execute this untrusted script analysis inside a hardware-isolated KVM MicroVM instead of a shared-kernel container."*
+* **On-Demand GPU Burst:**
+  > *"Queue a GPU-accelerated burst job on Modal for heavy hash auditing and tear it down as soon as it finishes."*
 
 ---
 
-### 8. Autonomous Overnight Task Queue (`runner/overnight_runner.py`)
-1. Define authorized boundaries in `agents/scope.yaml`:
-   ```yaml
-   authorized:
-     cidrs: ["127.0.0.1/32", "10.0.0.0/8"]
-     domains: ["localhost", "*.internal.lab"]
-     repos: ["/opt/secbox"]
-   ```
-2. Queue tasks in `tasks/backlog.yaml` (`role`, `agent`, `target`, `prompt`).
-3. Run with any combination of flags:
-   ```bash
-   # Dry-run scope validation + SARIF test without invoking LLMs
-   python3 runner/overnight_runner.py --dry-run --worktree
-
-   # Execute up to 3 tasks in isolated git worktrees using Gemini CLI and open draft PRs
-   python3 runner/overnight_runner.py --agent gemini --worktree --auto-pr --max-tasks 3
-
-   # Execute using Antigravity CLI
-   python3 runner/overnight_runner.py --agent agy --worktree
-   ```
-4. Inspect generated reports in `reports/<task-id>.md`, `reports/summary-<timestamp>.md`, and `reports/latest.sarif`.
-
----
-
-### 9. Direct Sandbox Controller (`sandboxes/sandbox_ctl.py` — All Backends)
-* **Discover host capabilities & list running sandboxes:**
-  ```bash
-  python3 sandboxes/sandbox_ctl.py capabilities
-  python3 sandboxes/sandbox_ctl.py list
-  ```
-* **One-off hardened Docker run (non-root, `--cap-drop=ALL`, isolated network):**
-  ```bash
-  python3 sandboxes/sandbox_ctl.py run-once --backend docker --workspace "$PWD" \
-    --cmd "trivy config /workspace/labs/vulnerable-stack/container"
-  ```
-* **Offline zero-egress sandbox (for untrusted samples, malware, or prompt-injection tests):**
-  ```bash
-  python3 sandboxes/sandbox_ctl.py run-once --backend docker --network none --workspace "$PWD" \
-    --cmd "yara -r rules.yar /workspace/sample && bandit -r /workspace/labs/vulnerable-stack/ai-mcp"
-  ```
-* **Persistent multi-command sandbox lifecycle:**
-  ```bash
-  python3 sandboxes/sandbox_ctl.py create --backend docker --name sbx-audit --workspace "$PWD"
-  python3 sandboxes/sandbox_ctl.py exec --backend docker --name sbx-audit --cmd "checkov -d /workspace/labs/vulnerable-stack/terraform"
-  python3 sandboxes/sandbox_ctl.py destroy --backend docker --name sbx-audit
-  ```
-* **Hardware-isolated KVM MicroVMs & system containers (on hosts with `/dev/kvm`):**
-  ```bash
-  python3 sandboxes/sandbox_ctl.py create --backend incus_vm --name sbx-vm
-  python3 sandboxes/sandbox_ctl.py exec --backend incus_vm --name sbx-vm --cmd "uname -a"
-  python3 sandboxes/sandbox_ctl.py destroy --backend incus_vm --name sbx-vm
-  ```
-* **On-demand cloud x86_64 & NVIDIA T4 GPU burst (Modal):**
-  ```bash
-  python3 sandboxes/sandbox_ctl.py run-once --backend modal --cmd "uname -m && nmap --version"
-  python3 sandboxes/sandbox_ctl.py run-once --backend modal --gpu T4 --cmd "nvidia-smi && hashcat --version"
-  # Or invoke directly:
-  modal run sandboxes/modal_burst.py --gpu T4 --cmd "nvidia-smi"
-  ```
-
----
-
-### 10. Running Specialist Cyber Workflows (All 6 Personas + Benchmark Lab)
-Run individual specialists directly against `labs/vulnerable-stack/` or your own authorized targets:
-* **Cloud Security (`cloud-sec`):**
-  ```bash
-  python3 sandboxes/sandbox_ctl.py run-once --backend docker --network none --workspace "$PWD" \
-    --cmd "checkov -d /workspace/labs/vulnerable-stack/terraform --compact"
-  ```
-* **Container Security (`container-sec`):**
-  ```bash
-  python3 sandboxes/sandbox_ctl.py run-once --backend docker --network none --workspace "$PWD" \
-    --cmd "trivy config /workspace/labs/vulnerable-stack/container"
-  ```
-* **AI / MCP Security (`ai-sec`):**
-  ```bash
-  python3 sandboxes/sandbox_ctl.py run-once --backend docker --network none --workspace "$PWD" \
-    --cmd "bandit -r /workspace/labs/vulnerable-stack/ai-mcp && semgrep --config auto /workspace/labs/vulnerable-stack/ai-mcp"
-  ```
-* **Red Team (`red-team` — authorized internal/lab targets only):**
-  ```bash
-  python3 sandboxes/sandbox_ctl.py run-once --backend docker --workspace "$PWD" \
-    --cmd "subfinder -d internal.lab -silent | httpx -silent | nuclei -severity high,critical"
-  ```
-* **Blue Team (`blue-team` — binary/malware & detection rules):**
-  ```bash
-  python3 sandboxes/sandbox_ctl.py run-once --backend docker --network none --workspace "$PWD" \
-    --cmd "yara --version && r2 -v"
-  ```
-* **Purple Team (`purple-team` — verify isolation & detection controls):**
-  ```bash
-  python3 sandboxes/sandbox_ctl.py run-once --backend docker --network none \
-    --cmd "id && capsh --print"
-  ```
-
----
-
-### 11. Mobile Push Alerts (`ntfy`)
-1. Install the **ntfy** app on iOS or Android.
-2. Tap **`+`** to subscribe:
-   * **GitHub Cloud mode:** Server `https://ntfy.sh`, topic matching your `NTFY_TOPIC` repo secret.
-   * **Private Tailscale mode:** Server `http://<tailscale-ip>:8090`, topic `cyber-agents`.
-3. Receive instant push notifications when overnight runs finish or when `scope.yaml` blocks an unauthorized target.
-
----
-
-### 12. Company & Team DevSecOps Integration
-1. Point `agents/scope.yaml` (`repos:`) at your organization's repositories.
-2. Copy `.github/workflows/cyber-audit.yml` into your CI pipeline to upload `reports/latest.sarif` directly to **GitHub Code Scanning** (or ingest the JSON into your SIEM).
-3. Enable `--worktree --auto-pr` so engineering teams receive verified, least-privilege **Dockerfile**, **Kubernetes**, **Terraform**, and **MCP server** remediation PRs every morning instead of raw vulnerability spreadsheets.
+### 7. Enforce Scope & Morning Briefings
+* **Verify Scope Boundaries:**
+  > *"Check if `10.0.0.0/8` and `*.internal.lab` are authorized in our scope allowlist before running any active scans."*
+* **Test Safety Guardrails:**
+  > *"What happens if a task tries to scan an external domain that isn't listed in scope?"*
+* **Morning Briefing:**
+  > *"Give me a 3-bullet morning summary of what SecBox scanned overnight, what got blocked, and which PRs I should review first."*
 
 ---
 
