@@ -1,0 +1,102 @@
+name: Nightly Cyber Agent Audit
+
+on:
+  schedule:
+    # Runs nightly at 01:30 UTC in GitHub's cloud (free tier: 2,000 min/mo private, unlimited public)
+    - cron: "30 1 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Validate scope and pipeline without invoking LLM agents"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  pull-requests: write
+  security-events: write
+
+jobs:
+  cyber-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js (for Claude Code / T3 Code)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Python dependencies
+        run: python -m pip install --upgrade pip pyyaml requests
+
+      - name: Build hardened cyber-toolbox container
+        run: |
+          docker network create --driver bridge --opt com.docker.network.bridge.enable_icc=false cyber-sandbox-net || true
+          docker build -t cyber-toolbox:latest -f docker/Dockerfile.cyber-toolbox docker
+
+      - name: Install Claude Code CLI (when ANTHROPIC_API_KEY is configured)
+        if: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+        run: npm install -g @anthropic-ai/claude-code
+
+      - name: Prepare cloud scope and backlog
+        run: |
+          if [ ! -f agents/scope.yaml ]; then
+            sed "s|/opt/cyber-agent-infra|${{ github.workspace }}|g" agents/scope.example.yaml > agents/scope.yaml
+          fi
+          if [ ! -f tasks/backlog.yaml ]; then
+            sed "s|/opt/cyber-agent-infra|${{ github.workspace }}|g" tasks/backlog.example.yaml > tasks/backlog.yaml
+          fi
+
+      - name: Run deterministic sandbox baseline (Trivy, Checkov, Bandit)
+        run: |
+          mkdir -p reports
+          python3 sandboxes/sandbox_ctl.py run-once --backend docker --network none --workspace "${{ github.workspace }}" \
+            --cmd "checkov -d /workspace/labs/vulnerable-stack/terraform --compact --soft-fail" \
+            > reports/baseline-cloud-sec.txt 2>&1 || true
+          python3 sandboxes/sandbox_ctl.py run-once --backend docker --network none --workspace "${{ github.workspace }}" \
+            --cmd "trivy config /workspace/labs/vulnerable-stack/container" \
+            > reports/baseline-container-sec.txt 2>&1 || true
+          python3 sandboxes/sandbox_ctl.py run-once --backend docker --network none --workspace "${{ github.workspace }}" \
+            --cmd "bandit -r /workspace/labs/vulnerable-stack/ai-mcp" \
+            > reports/baseline-ai-sec.txt 2>&1 || true
+
+      - name: Run autonomous cyber agent runner
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          NTFY_URL: ${{ vars.NTFY_URL || 'https://ntfy.sh' }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC || '' }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ] || [ -z "${ANTHROPIC_API_KEY}" ]; then
+            echo "Running in dry-run/SARIF mode (set ANTHROPIC_API_KEY repo secret to enable live Claude agent fixes)."
+            python3 runner/overnight_runner.py --dry-run --worktree
+          else
+            git config user.name "cyber-agent-bot"
+            git config user.email "cyber-agent-bot@users.noreply.github.com"
+            python3 runner/overnight_runner.py --agent claude --worktree --auto-pr
+          fi
+
+      - name: Upload SARIF to GitHub Security (public repos / GHAS)
+        if: always() && hashFiles('reports/latest.sarif') != ''
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: reports/latest.sarif
+
+      - name: Upload audit reports artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cyber-audit-reports
+          path: reports/
+          retention-days: 30

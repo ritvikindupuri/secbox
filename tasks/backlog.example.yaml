@@ -1,0 +1,40 @@
+# Copy to tasks/backlog.yaml to queue tasks for the autonomous overnight runner.
+tasks:
+  - id: cloud-sec-terraform-audit
+    role: cloud-sec
+    agent: agy
+    status: pending
+    target: "/opt/cyber-agent-infra"
+    prompt: >
+      Audit labs/vulnerable-stack/terraform/main.tf inside the sandbox using
+      `sandboxes/sandbox_ctl.py run-once --backend docker --workspace . --cmd "checkov -d /workspace/labs/vulnerable-stack/terraform"`
+      and propose least-privilege IAM, private S3, and restricted SSH fixes.
+
+  - id: container-sec-k8s-audit
+    role: container-sec
+    agent: agy
+    status: pending
+    target: "/opt/cyber-agent-infra"
+    prompt: >
+      Audit labs/vulnerable-stack/container/Dockerfile and k8s-deployment.yaml using
+      `sandboxes/sandbox_ctl.py run-once --backend docker --workspace . --cmd "trivy config /workspace/labs/vulnerable-stack/container"`
+      and write hardened non-root, capability-dropped replacement manifests.
+
+  - id: ai-sec-mcp-audit
+    role: ai-sec
+    agent: claude
+    status: pending
+    target: "/opt/cyber-agent-infra"
+    prompt: >
+      Audit labs/vulnerable-stack/ai-mcp/mock_mcp_server.py using
+      `sandboxes/sandbox_ctl.py run-once --backend docker --network none --workspace . --cmd "bandit -r /workspace/labs/vulnerable-stack/ai-mcp && semgrep --config auto /workspace/labs/vulnerable-stack/ai-mcp"`
+      and write a full patch fixing command injection, path traversal, hardcoded secrets, and prompt injection exposure.
+
+  - id: blue-team-falco-rules
+    role: blue-team
+    agent: agy
+    status: pending
+    target: "localhost"
+    prompt: >
+      Draft least-privilege Falco detection rules for detecting unexpected outbound
+      shells or docker.sock access attempts inside cyber-toolbox containers.

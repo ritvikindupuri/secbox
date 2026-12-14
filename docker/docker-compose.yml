@@ -1,0 +1,28 @@
+services:
+  ntfy:
+    image: binwiederhier/ntfy:latest
+    container_name: cyber-ntfy
+    command:
+      - serve
+    environment:
+      - TZ=UTC
+    ports:
+      # Bound to localhost only; expose privately via `tailscale serve`
+      - "127.0.0.1:8090:80"
+    volumes:
+      - ntfy-cache:/var/cache/ntfy
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+
+  # Build-only template image; ephemeral sandboxes are launched per-task via sandboxes/sandbox_ctl.py
+  cyber-toolbox:
+    build:
+      context: .
+      dockerfile: Dockerfile.cyber-toolbox
+    image: cyber-toolbox:latest
+    profiles:
+      - build-only
+
+volumes:
+  ntfy-cache:

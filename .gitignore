@@ -1,0 +1,10 @@
+# Secrets & runtime state
+.env
+agents/scope.yaml
+tasks/backlog.yaml
+reports/
+worktrees/
+*.log
+__pycache__/
+.venv/
+*.pyc

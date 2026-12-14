@@ -1,0 +1,30 @@
+# Intentionally insecure Kubernetes manifest for container-sec & blue-team benchmark.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: legacy-agent-worker
+  namespace: production
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: legacy-agent-worker
+  template:
+    metadata:
+      labels:
+        app: legacy-agent-worker
+    spec:
+      hostNetwork: true
+      containers:
+        - name: worker
+          image: python:latest
+          securityContext:
+            privileged: true
+            runAsUser: 0
+          volumeMounts:
+            - name: dockersock
+              mountPath: /var/run/docker.sock
+      volumes:
+        - name: dockersock
+          hostPath:
+            path: /var/run/docker.sock

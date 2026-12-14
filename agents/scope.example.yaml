@@ -1,0 +1,13 @@
+# Copy to agents/scope.yaml and list ONLY targets you own or have explicit written authorization to test.
+authorized:
+  cidrs:
+    - "127.0.0.1/32"
+    - "10.0.0.0/8"
+    - "172.16.0.0/12"
+    - "192.168.0.0/16"
+  domains:
+    - "localhost"
+    - "*.internal.lab"
+  repos:
+    - "/opt/cyber-agent-infra"
+  allow_wildcards: false

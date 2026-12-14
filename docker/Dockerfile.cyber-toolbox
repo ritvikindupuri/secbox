@@ -1,0 +1,45 @@
+# Multi-arch (ARM64 + AMD64) Hardened Cyber Toolbox for Red/Blue/Purple/Cloud/Container/AI Sec
+FROM golang:1.23-bookworm AS go-tools
+
+RUN go install -v github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest && \
+    go install -v github.com/projectdiscovery/httpx/cmd/httpx@latest && \
+    go install -v github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest && \
+    go install -v github.com/ffuf/ffuf/v2@latest && \
+    go install -v github.com/zricethezav/gitleaks/v8@latest
+
+FROM ubuntu:24.04
+
+ARG TARGETARCH
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl wget git jq ripgrep unzip gnupg \
+    nmap dnsutils whois netcat-openbsd iputils-ping \
+    yara radare2 binutils file strace ltrace \
+    python3 python3-pip python3-venv \
+    && rm -rf /var/lib/apt/lists/*
+
+# Trivy (container & IaC vulnerability scanner, multi-arch via official repo)
+RUN curl -fsSL https://aquasecurity.github.io/trivy-repo/deb/public.key | gpg --dearmor -o /usr/share/keyrings/trivy.gpg && \
+    echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb generic main" > /etc/apt/sources.list.d/trivy.list && \
+    apt-get update && apt-get install -y --no-install-recommends trivy && \
+    rm -rf /var/lib/apt/lists/*
+
+# Go security tools from builder
+COPY --from=go-tools /go/bin/* /usr/local/bin/
+
+# Python security, SAST, IaC, and AI-red-team libraries
+RUN python3 -m pip install --no-cache-dir --break-system-packages \
+    semgrep bandit checkov scapy cryptography httpx pyyaml beautifulsoup4
+
+# Non-root sandbox user (uses UID 1001 to avoid colliding with Ubuntu's default UID 1000)
+RUN useradd -m -u 1001 -s /bin/bash analyst && \
+    mkdir -p /workspace /output && \
+    chown -R analyst:analyst /workspace /output
+
+USER analyst
+WORKDIR /workspace
+
+CMD ["/bin/bash"]

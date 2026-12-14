@@ -1,0 +1,316 @@
+#!/usr/bin/env python3
+"""Autonomous overnight cyber task runner ("while you sleep").
+
+Reads tasks from tasks/backlog.yaml, validates target authorization against
+agents/scope.yaml, runs each pending task headlessly via Antigravity CLI (`agy`)
+or Claude Code (`claude`), writes Markdown reports, and sends push alerts to
+your phone over Tailscale via ntfy.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import ipaddress
+import json
+import os
+import shutil
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from urllib import request as urllib_request
+
+import yaml
+
+from sarif_export import write_sarif
+
+INFRA_DIR = Path(__file__).resolve().parent.parent
+AGENTS_DOC = INFRA_DIR / "agents" / "AGENTS.md"
+DEFAULT_BACKLOG = INFRA_DIR / "tasks" / "backlog.yaml"
+DEFAULT_SCOPE = INFRA_DIR / "agents" / "scope.yaml"
+REPORTS_DIR = INFRA_DIR / "reports"
+WORKTREES_DIR = INFRA_DIR / "worktrees"
+
+
+def load_yaml(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        raise FileNotFoundError(f"Required config file not found: {path}")
+    with path.open("r", encoding="utf-8") as handle:
+        return yaml.safe_load(handle) or {}
+
+
+def save_yaml(path: Path, data: dict[str, Any]) -> None:
+    with path.open("w", encoding="utf-8") as handle:
+        yaml.safe_dump(data, handle, sort_keys=False)
+
+
+def _is_ip_in_cidrs(target: str, cidrs: list[str]) -> bool:
+    try:
+        ip_obj = ipaddress.ip_address(target)
+    except ValueError:
+        try:
+            net_obj = ipaddress.ip_network(target, strict=False)
+            return any(net_obj.subnet_of(ipaddress.ip_network(c, strict=False)) for c in cidrs if net_obj.version == ipaddress.ip_network(c, strict=False).version)
+        except ValueError:
+            return False
+
+    for cidr in cidrs:
+        net = ipaddress.ip_network(cidr, strict=False)
+        if ip_obj.version == net.version and ip_obj in net:
+            return True
+    return False
+
+
+def is_target_authorized(target: str | None, scope: dict[str, Any]) -> bool:
+    """Strictly validate a target (IP, CIDR, domain, or local path) against scope.yaml."""
+    if not target:
+        return True
+
+    auth = scope.get("authorized", {})
+    cidrs = [str(c) for c in auth.get("cidrs", [])]
+    domains = [str(d).lower() for d in auth.get("domains", [])]
+    repos = [str(Path(r).resolve()) for r in auth.get("repos", [])]
+
+    cleaned = target.strip()
+    if _is_ip_in_cidrs(cleaned, cidrs):
+        return True
+
+    lowered = cleaned.lower()
+    if any(fnmatch.fnmatch(lowered, pat) for pat in domains):
+        return True
+
+    try:
+        resolved = str(Path(cleaned).resolve())
+        if any(resolved == repo or resolved.startswith(repo + os.sep) for repo in repos):
+            return True
+    except OSError:
+        pass
+
+    return False
+
+
+def notify_phone(title: str, message: str, priority: str = "default") -> None:
+    """Send a push notification via ntfy (best-effort, never crashes runner)."""
+    ntfy_url = os.environ.get("NTFY_URL", "http://127.0.0.1:8090").rstrip("/")
+    topic = os.environ.get("NTFY_TOPIC", "cyber-agents")
+    endpoint = f"{ntfy_url}/{topic}"
+    req = urllib_request.Request(
+        endpoint,
+        data=message.encode("utf-8"),
+        headers={"Title": title, "Priority": priority},
+        method="POST",
+    )
+    try:
+        with urllib_request.urlopen(req, timeout=5):
+            pass
+    except Exception as exc:
+        print(f"[warn] ntfy notification skipped ({endpoint}): {exc}", file=sys.stderr)
+
+
+def build_agent_command(agent: str, full_prompt: str) -> list[str]:
+    """Construct headless CLI invocation for agy or claude."""
+    if agent == "agy":
+        return ["agy", "-p", full_prompt, "--output-format", "text"]
+    if agent == "claude":
+        return ["claude", "-p", full_prompt]
+    raise ValueError(f"Unsupported agent '{agent}'. Use 'agy' or 'claude'.")
+
+
+def build_prompt(task: dict[str, Any]) -> str:
+    """Combine role context, AGENTS.md rules, and task objective."""
+    role = task.get("role", "blue-team")
+    target = task.get("target", "none")
+    objective = task.get("prompt", "").strip()
+    return (
+        f"You are acting as the `{role}` specialist.\n"
+        f"Read and strictly follow `{AGENTS_DOC}`.\n"
+        f"Authorized target: `{target}`.\n"
+        f"Use `python3 {INFRA_DIR / 'sandboxes' / 'sandbox_ctl.py'}` for any tool execution.\n\n"
+        f"Task Objective:\n{objective}\n\n"
+        "Return a concise Markdown report with: Findings, Evidence, and Recommended Next Actions."
+    )
+
+
+def _prepare_worktree(task_id: str) -> tuple[Path, str | None]:
+    """Create an isolated git worktree branch if INFRA_DIR is a git repository."""
+    if not (INFRA_DIR / ".git").exists() or shutil.which("git") is None:
+        return INFRA_DIR, None
+
+    branch = f"agent/{task_id}"
+    wt_path = WORKTREES_DIR / task_id
+    WORKTREES_DIR.mkdir(parents=True, exist_ok=True)
+    if not wt_path.exists():
+        subprocess.run(
+            ["git", "worktree", "add", "-B", branch, str(wt_path)],
+            cwd=str(INFRA_DIR),
+            check=True,
+            text=True,
+            capture_output=True,
+        )
+    return wt_path, branch
+
+
+def _maybe_open_draft_pr(wt_path: Path, branch: str | None, task_id: str, role: str) -> str | None:
+    """Commit worktree edits and open a draft GitHub PR if gh CLI is available."""
+    if not branch or shutil.which("gh") is None or shutil.which("git") is None:
+        return None
+    status = subprocess.run(["git", "status", "--porcelain"], cwd=str(wt_path), text=True, capture_output=True)
+    if not status.stdout.strip():
+        return None
+    subprocess.run(["git", "add", "-A"], cwd=str(wt_path), check=True)
+    subprocess.run(
+        ["git", "commit", "-m", f"security({role}): automated fix for {task_id}"],
+        cwd=str(wt_path),
+        check=True,
+    )
+    subprocess.run(["git", "push", "-u", "origin", branch], cwd=str(wt_path), check=False)
+    pr = subprocess.run(
+        [
+            "gh",
+            "pr",
+            "create",
+            "--draft",
+            "--title",
+            f"[{role}] Automated security fix: {task_id}",
+            "--body",
+            f"Generated autonomously by `cyber-agent-infra` (`{task_id}`). Review diff and test results before merging.",
+        ],
+        cwd=str(wt_path),
+        text=True,
+        capture_output=True,
+    )
+    return pr.stdout.strip() if pr.returncode == 0 else None
+
+
+def run_task(
+    task: dict[str, Any],
+    timeout_sec: int,
+    dry_run: bool,
+    use_worktree: bool = False,
+    auto_pr: bool = False,
+    agent_override: str | None = None,
+) -> tuple[str, str]:
+    """Execute one task and return (status, report_markdown)."""
+    task_id = str(task.get("id", "unnamed-task"))
+    role = str(task.get("role", "unspecified"))
+    agent = agent_override or str(task.get("agent", os.environ.get("DEFAULT_AGENT", "agy")))
+    prompt = build_prompt(task)
+    cmd = build_agent_command(agent, prompt)
+
+    if dry_run:
+        return "dry-run", f"# {task_id} (Dry Run)\n\nCommand: `{' '.join(cmd[:2])} <prompt>`\n"
+
+    if shutil.which(cmd[0]) is None:
+        return "failed", f"# {task_id} (Failed)\n\nCLI binary `{cmd[0]}` not found in PATH.\n"
+
+    workdir, branch = _prepare_worktree(task_id) if use_worktree else (INFRA_DIR, None)
+    proc = subprocess.run(
+        cmd,
+        cwd=str(workdir),
+        text=True,
+        capture_output=True,
+        timeout=timeout_sec,
+    )
+    status = "done" if proc.returncode == 0 else "failed"
+    pr_url = _maybe_open_draft_pr(workdir, branch, task_id, role) if (auto_pr and status == "done") else None
+    body = (
+        f"# Task Report: {task_id}\n"
+        f"- **Role:** `{role}`\n"
+        f"- **Agent:** `{agent}`\n"
+        f"- **Target:** `{task.get('target', 'none')}`\n"
+        f"- **Workdir:** `{workdir}`\n"
+        f"- **Status:** `{status}` (exit={proc.returncode})\n"
+        f"- **Timestamp:** `{datetime.now(timezone.utc).isoformat()}`\n"
+        + (f"- **Draft PR:** {pr_url}\n" if pr_url else "")
+        + f"\n## Output\n\n{proc.stdout.strip()}\n"
+    )
+    if proc.stderr.strip():
+        body += f"\n## Stderr\n\n```\n{proc.stderr.strip()}\n```\n"
+    return status, body
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Autonomous Overnight Cyber Agent Runner")
+    parser.add_argument("--backlog", type=Path, default=DEFAULT_BACKLOG)
+    parser.add_argument("--scope", type=Path, default=DEFAULT_SCOPE)
+    parser.add_argument("--dry-run", action="store_true", help="Validate scope and print planned runs without executing")
+    parser.add_argument("--worktree", action="store_true", help="Isolate each task in its own git worktree branch")
+    parser.add_argument("--auto-pr", action="store_true", help="Commit fixes and open draft GitHub PRs via gh CLI")
+    parser.add_argument("--agent", default=None, choices=["agy", "claude"], help="Override agent CLI for all tasks")
+    parser.add_argument("--max-tasks", type=int, default=int(os.environ.get("MAX_TASKS_PER_RUN", "5")))
+    args = parser.parse_args(argv)
+
+    backlog_path = args.backlog if args.backlog.exists() else INFRA_DIR / "tasks" / "backlog.example.yaml"
+    scope_path = args.scope if args.scope.exists() else INFRA_DIR / "agents" / "scope.example.yaml"
+
+    backlog = load_yaml(backlog_path)
+    scope = load_yaml(scope_path)
+    tasks = backlog.get("tasks", [])
+
+    REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+    timeout_sec = int(os.environ.get("TASK_TIMEOUT_SEC", "1800"))
+
+    executed = 0
+    summary_lines: list[str] = []
+    sarif_items: list[dict[str, Any]] = []
+
+    for task in tasks:
+        if executed >= args.max_tasks:
+            break
+        if task.get("status", "pending") != "pending":
+            continue
+
+        task_id = str(task.get("id", f"task-{executed + 1}"))
+        target = task.get("target")
+
+        if not is_target_authorized(target, scope):
+            msg = f"Task `{task_id}` blocked: target `{target}` is not authorized in {scope_path}."
+            print(f"[BLOCKED] {msg}", file=sys.stderr)
+            summary_lines.append(f"- **{task_id}**: blocked (out of scope: `{target}`)")
+            sarif_items.append({"id": task_id, "role": task.get("role", "security"), "status": "blocked", "target": target, "report_path": f"reports/{task_id}.md"})
+            if not args.dry_run:
+                task["status"] = "blocked"
+                notify_phone("Cyber Agent Blocked", msg, priority="high")
+            continue
+
+        try:
+            status, report_md = run_task(
+                task,
+                timeout_sec=timeout_sec,
+                dry_run=args.dry_run,
+                use_worktree=args.worktree,
+                auto_pr=args.auto_pr,
+                agent_override=args.agent,
+            )
+        except subprocess.TimeoutExpired:
+            status = "timeout"
+            report_md = f"# Task Report: {task_id}\n\nTimed out after {timeout_sec}s.\n"
+
+        report_file = REPORTS_DIR / f"{task_id}.md"
+        report_file.write_text(report_md, encoding="utf-8")
+        summary_lines.append(f"- **{task_id}** ({task.get('role')}): `{status}` -> `reports/{task_id}.md`")
+        sarif_items.append({"id": task_id, "role": task.get("role", "security"), "status": status, "target": target, "report_path": f"reports/{task_id}.md"})
+        if not args.dry_run:
+            task["status"] = status
+        executed += 1
+
+    if not args.dry_run and backlog_path.name == "backlog.yaml":
+        save_yaml(backlog_path, backlog)
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    summary_text = f"# Overnight Cyber Run ({stamp} UTC)\n\n" + ("\n".join(summary_lines) or "No pending tasks.")
+    (REPORTS_DIR / f"summary-{stamp}.md").write_text(summary_text, encoding="utf-8")
+    write_sarif(sarif_items, REPORTS_DIR / f"summary-{stamp}.sarif")
+    write_sarif(sarif_items, REPORTS_DIR / "latest.sarif")
+    print(summary_text)
+
+    if not args.dry_run and summary_lines:
+        notify_phone("Overnight Cyber Run Complete", "\n".join(summary_lines))
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
