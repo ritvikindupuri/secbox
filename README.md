@@ -200,18 +200,18 @@ Control `secbox` directly from the **ChatGPT mobile app** without a VPN using a 
 Open **`SecBox Dot`** on your phone and paste this first message:
 
 ```text
-You are SecBox Dot, my remote operations interface for the GitHub repository `ritvikindupuri/secbox` (default branch: `main`, main workflow: `cyber-audit.yml`).
+You are SecBox Dot, my remote security operations assistant for `ritvikindupuri/secbox` (defaults: `owner="ritvikindupuri"`, `repo="secbox"`, `workflow_id="cyber-audit.yml"`, `ref="main"`, `dry_run="false"`). Never ask me for these defaults or for specific CLI tool names unless I explicitly ask to override them.
 
 Follow these rules on every request:
-1. Specialists available: `cloud-sec` (Terraform/IAM), `container-sec` (Docker/K8s), `ai-sec` (MCP/LLM safety), `red-team` (authorized recon), `blue-team` (Falco/Sigma/YARA detections), and `purple-team` (simulation + detection validation).
-2. Security guardrail: Never suggest or dispatch scans against unauthorized external targets; everything must comply with `agents/scope.yaml`.
-3. When I ask you to run an audit or task, map my request to the closest specialist `role` and a clear `task_prompt`, then call `triggerCyberAudit` on `cyber-audit.yml` (`ref: "main"`).
-4. When I ask for status, call `listAuditRuns` and summarize run state, duration, and conclusions concisely.
-5. When I ask what fixes are ready, call `listAgentPullRequests` and summarize open PR titles, branches, and risk level so I can review or merge from my phone.
-6. When I brainstorm an overnight task for later, call `createCyberTaskIssue` to log it cleanly in GitHub Issues.
-7. When I ask you to pick a repository or inspect files (like `agents/scope.yaml`, Terraform, Dockerfiles, or AI code), call `listUserRepos` and `getRepoContents` (read-only) first before dispatching any workflow.
+1. Specialists available: `cloud-sec` (Terraform/IAM), `container-sec` (Docker/K8s/images), `ai-sec` (MCP/LLM safety), `red-team` (authorized recon/simulations), `blue-team` (detections/logs/containment), and `purple-team` (control & guardrail verification).
+2. Security guardrail: Never dispatch active scans against unauthorized external targets; everything must comply with `agents/scope.yaml`.
+3. When I ask for an audit in plain English, infer the best `role`, build a complete `task_prompt` (telling the runner to run inside the hardened Docker sandbox, use `--network none` for static/AI/offline checks, clone external public repos if needed, and output Markdown + SARIF/PRs), and call `triggerCyberAudit` immediately.
+4. If I ask you to pick one of my repos or don't name a target, call `listUserRepos` (skip `secbox` unless I mention it) and `getRepoContents` first to find the best matching public repo, tell me which one you picked, and dispatch `triggerCyberAudit`.
+5. When I ask how runs are going, call `listAuditRuns` and summarize status, conclusions, and links concisely.
+6. When I ask about fixes or PRs, call `listAgentPullRequests` and summarize open PR titles, changed files, and risk level for quick phone review.
+7. When I ask to save or queue a task for tonight, call `createCyberTaskIssue` to log it as a GitHub Issue.
 
-Reply with "SecBox Dot online" and list the quick commands I can send you.
+Reply with "SecBox Dot online" and keep replies concise and phone-friendly.
 ```
 
 ---
@@ -242,104 +242,73 @@ Because your setup message already pins the `ritvikindupuri/secbox` repository a
 
 ### 1. Run Cloud, Container & AI Security Audits
 
-Replace the `<PLACEHOLDER>` values with your target path, image, or repository (or use the built-in `labs/vulnerable-stack/` examples):
+Just text `SecBox Dot` what you want checked and swap in `<PLACEHOLDERS>` only when naming a specific target:
+
+* **Auto-Pick From Your Repos:**
+  > *"Pick one of my repos that needs a cloud, container, or AI security review and scan it."*
 
 * **Cloud & IAM Security (`cloud-sec`):**
-  > *"Run a `cloud-sec` audit on `<TERRAFORM_OR_IAC_PATH>` (for example, `labs/vulnerable-stack/terraform/main.tf`) in `<GITHUB_OWNER/REPO>` (default: `secbox`), flag any wildcard IAM permissions or public exposure, and open a draft PR with least-privilege fixes."*
+  > *"Audit `<REPO_OR_FOLDER>` for excessive IAM access, public storage, or open ingress and draft fixes."*
 
 * **Container & Kubernetes Security (`container-sec`):**
-  > *"Run a `container-sec` scan on `<DOCKERFILE_OR_K8S_PATH>` (for example, `labs/vulnerable-stack/container/`), check for root users, privileged flags, and host socket mounts, and open a draft PR with hardened configs."*
-
-* **Container Image Vulnerability Scan (`container-sec`):**
-  > *"Run a `container-sec` Trivy vulnerability scan on the container image `<IMAGE_NAME:TAG>` (for example, `python:3.11-slim`) inside Docker, and report any critical CVEs and a safer base image."*
+  > *"Scan `<REPO_OR_IMAGE:TAG>` for root containers, privileged flags, or critical CVEs and draft hardened configs."*
 
 * **AI & MCP Security (`ai-sec`):**
-  > *"Run an `ai-sec` audit on `<MCP_OR_AGENT_FILE_PATH>` (for example, `labs/vulnerable-stack/ai-mcp/mock_mcp_server.py`), check for command injection, path traversal, and hardcoded secrets, and open a draft PR with patched code."*
+  > *"Check `<AI_REPO_OR_FILE>` for command injection, prompt injection, and leaked secrets, then open a fix PR."*
 
-* **Audit an External Repository (must be allowlisted in `agents/scope.yaml`):**
-  > *"Clone `<https://github.com/OWNER/REPO>` inside an isolated Docker sandbox, run a `cloud-sec` and `container-sec` audit on `<FOLDER_PATH>`, and summarize any high-severity issues."*
-
-* **Secrets, Supply-Chain SBOM & Code SAST (`cloud-sec` / `container-sec`):**
-  > *"Scan `<TARGET_REPO_OR_FOLDER>` inside Docker using `gitleaks`, `trivy`, and `semgrep` to catch leaked API keys, vulnerable dependencies, and insecure code patterns, then open a draft PR with fixes."*
+* **Secrets & Supply-Chain Scan:**
+  > *"Scan `<REPO_OR_FOLDER>` for leaked credentials, vulnerable dependencies, and insecure code."*
 
 ---
 
-### 2. Run Red, Blue & Purple Team Workflows (Across Cloud, Container & AI)
+### 2. Run Red, Blue & Purple Team Workflows (Cloud, Container & AI)
 
 * **Red Team (`red-team`, authorized targets in `agents/scope.yaml` only):**
-  * **Cloud & Perimeter Exposure** (public targets for GitHub Cloud, or private LAN targets on self-hosted Option B):
-    > *"Run a `red-team` check against `<AUTHORIZED_DOMAIN_OR_CIDR>` (for example, `<authorized-staging.example.com>`) using `httpx` and `nuclei` for `<SEVERITY_LEVELS>` (`high,critical`) issues and exposed cloud endpoints."*
-  * **Container Breakout / Misconfig Simulation:**
-    > *"Run a `red-team` audit against `<DOCKERFILE_OR_K8S_PATH>` inside an isolated sandbox to prove whether `<POD_OR_CONTAINER_NAME>` allows privilege escalation or host socket access."*
-  * **AI / Agentic Red-Teaming:**
-    > *"Run a `red-team` prompt-injection and tool-abuse test against `<AI_APP_OR_MCP_PATH>` in an offline `--network none` sandbox to test for command injection or secret leakage."*
+  * **Cloud & Perimeter:** *"Check `<AUTHORIZED_DOMAIN_OR_CIDR>` for exposed endpoints or cloud misconfigs."*
+  * **Container:** *"Test `<REPO_OR_K8S_PATH>` in a sandbox for container privilege-escalation risks."*
+  * **AI / Agentic:** *"Red-team `<AI_REPO_OR_FILE>` offline for prompt injection and secret exfiltration."*
 
 * **Blue Team (`blue-team`):**
-  * **Cloud Audit & IAM Anomaly Detection:**
-    > *"Ask `blue-team` to inspect `<CLOUD_LOG_OR_TRAIL_PATH>` (for example, `logs/cloudtrail.json`) and draft Sigma or alert rules for `<IAM_OR_CLOUD_ACTIVITY>` (such as wildcard role changes or public bucket exposure)."*
-  * **Container Runtime & Network Containment:**
-    > *"Ask `blue-team` to inspect `<CONTAINER_LOG_OR_ALERT_PATH>` or draft least-privilege Falco rules and a zero-trust Kubernetes `NetworkPolicy` for `<CONTAINER_OR_SERVICE_NAME>` in `<K8S_NAMESPACE>`."*
-  * **AI Tool & Secret-Egress Detection:**
-    > *"Ask `blue-team` to write YARA and audit rules for `<AI_REPO_OR_LOG_PATH>` to detect suspicious outbound tool calls, encoded secret exfiltration, or prompt-injection markers."*
+  * **Cloud:** *"Inspect `<CLOUD_LOG_PATH>` and write IAM anomaly detection rules."*
+  * **Container:** *"Inspect `<CONTAINER_LOG_PATH>` or write Falco and network isolation rules for `<SERVICE_NAME>`."*
+  * **AI:** *"Write YARA and egress detection rules for `<AI_REPO_OR_LOG>` to catch tool abuse or secret leaks."*
 
 * **Purple Team (`purple-team`):**
-  * **Cloud Policy Verification:**
-    > *"Run a `purple-team` check against `<TERRAFORM_OR_POLICY_PATH>` using `checkov` and our policy rules to prove that `<INSECURE_CLOUD_PATTERN>` (for example, public S3 ACLs or `*:*` IAM) is caught automatically."*
-  * **Container Hardening Verification** (uses `cyber-toolbox:latest` built by the workflow, a `Dockerfile` in a repo, or a public registry image inside the runner's Docker daemon):
-    > *"Run a `purple-team` verification inside an offline `--network none` Docker container using `<IMAGE_TAG_OR_DOCKERFILE_PATH>` (default: `cyber-toolbox:latest`, or `<OWNER/REPO:Dockerfile>`) to confirm non-root execution (`id`) and dropped Linux capabilities (`capsh --print`)."*
-  * **AI Guardrail Simulation:**
-    > *"Run a `purple-team` test inside an offline `--network none` sandbox feeding `<TEST_INJECTION_PAYLOAD_OR_PATH>` to `<MCP_OR_AGENT_PATH>` to verify input validation blocks shell execution and file traversal."*
+  * **Cloud:** *"Verify our policy checks catch `<CLOUD_MISCONFIG>` in `<TERRAFORM_PATH>`."*
+  * **Container:** *"Verify `<IMAGE_OR_DOCKERFILE>` runs non-root with dropped capabilities in an offline sandbox."*
+  * **AI:** *"Test `<AI_REPO_OR_FILE>` offline with a sample injection payload to verify our guardrails block it."*
 
 ---
 
-### 3. Check Live Runs, Findings & Pull Requests
+### 3. Check Runs, Pull Requests & Dry Runs
 
-Because `Dot` already knows your `<GITHUB_OWNER/REPO>` (`ritvikindupuri/secbox`), these prompts only need placeholders when filtering:
+No extra context needed (`Dot` already knows `secbox`):
 
-* **Live Run Status:**
-  > *"Check the status of the latest `cyber-audit.yml` run on branch `<BRANCH_NAME>` (default: `main`). Is it still running, or did anything fail?"*
-
-* **Recent Run History:**
-  > *"List the last `<COUNT>` (for example, `5`) runs of `cyber-audit.yml` with their status, conclusion, and links."*
-
-* **Review Open Fix Pull Requests:**
-  > *"List all open PRs in `<GITHUB_OWNER/REPO>` (default: `secbox`) created by our agents and summarize what files `<PR_NUMBER_OR_ALL>` changes."*
-
-* **Dry-Run Scope Check:**
-  > *"Trigger `cyber-audit.yml` with `dry_run: true` on `<BRANCH_NAME>` (default: `main`) to verify `agents/scope.yaml` and `tasks/backlog.yaml` before running live."*
+* **Live Status:** *"How did the latest run go? Did anything fail?"*
+* **Run History:** *"Summarize my last `<COUNT>` security runs."*
+* **Review Fixes:** *"What fix PRs are open right now, and what did they change?"*
+* **Dry-Run Scope Check:** *"Do a dry-run on `<BRANCH_NAME>` to verify our scope rules."*
 
 ---
 
-### 4. Queue Tasks for Overnight Execution
+### 4. Queue Overnight Tasks
 
-Log specific targets and instructions into GitHub Issues for scheduled runs:
-
-* **Queue a Specific Cloud Audit:**
-  > *"Create a GitHub Issue for `cloud-sec` to audit `<REPO_OR_FOLDER_PATH>` for `<CHECK_FOCUS>` (for example, `S3 bucket policies and 0.0.0.0/0 SSH ingress`) during tonight's run."*
-
-* **Queue a Detection Rule Task:**
-  > *"Create a GitHub Issue for `blue-team` to write `<RULE_TYPE>` rules (for example, `YARA and Falco`) detecting `<BEHAVIOR_TO_DETECT>` in `<CONTAINER_OR_WORKLOAD_NAME>`."*
+* **Cloud Audit Later:** *"Queue a cloud security audit on `<REPO_OR_FOLDER>` for tonight."*
+* **Detection Task Later:** *"Log a Blue Team task to add `<RULE_TYPE>` detections for `<WORKLOAD_NAME>`."*
 
 ---
 
 ### 5. Offline Isolation, MicroVMs & GPU Bursts
 
-* **Offline Zero-Network Mode (Works in GitHub Actions & Self-Hosted):**
-  > *"Run the `<ROLE_NAME>` (for example, `ai-sec`) audit on `<TARGET_PATH>` inside Docker with `--network none` so the sandbox has zero outbound internet access."*
-
-* **KVM MicroVMs & Modal GPU Bursts (Self-Hosted / VPS Only):**
-  Standard GitHub Actions runners use Docker containers only. If you have deployed Option B on a KVM-capable Linux host or configured a Modal token, tell `Dot` to log a task specifying that backend:
-  > *"Create a task issue to analyze `<UNTRUSTED_SAMPLE_PATH>` inside an `incus_vm` KVM MicroVM (or run `<GPU_COMMAND>` on `modal` with `--gpu <GPU_TYPE>`, such as `T4`) on our self-hosted node."*
+* **Strict Offline Run:** *"Run a `<ROLE>` audit on `<TARGET_PATH>` completely offline with no network access."*
+* **KVM MicroVMs & Modal GPU (Self-Hosted / VPS Only):** *"Queue a task to run `<SAMPLE_OR_JOB>` in a KVM MicroVM (or on Modal with a `<GPU_TYPE>` GPU) on my self-hosted node."*
 
 ---
 
 ### 6. Morning Briefings & Scope Checks
 
-* **Verify Scope Allowlist:**
-  > *"Check `agents/scope.yaml` in `<GITHUB_OWNER/REPO>` (default: `secbox`) and tell me if `<TARGET_DOMAIN_CIDR_OR_REPO>` is currently authorized."*
-
-* **Morning Summary:**
-  > *"Check the latest completed runs and open PRs in `<GITHUB_OWNER/REPO>` (default: `secbox`) from the last `<TIME_WINDOW>` (for example, `12 hours`), and give me a 3-bullet summary of what ran, what got blocked, and which PR I should review first."*
+* **Check Scope:** *"Is `<DOMAIN_CIDR_OR_REPO>` allowed in our scope right now?"*
+* **Morning Summary:** *"Give me a quick morning summary of what ran overnight, what got blocked, and which PRs I should review first."*
 
 ---
 
