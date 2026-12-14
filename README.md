@@ -258,18 +258,36 @@ Replace the `<PLACEHOLDER>` values with your target path, image, or repository (
 * **Audit an External Repository (must be allowlisted in `agents/scope.yaml`):**
   > *"Clone `<https://github.com/OWNER/REPO>` inside an isolated Docker sandbox, run a `cloud-sec` and `container-sec` audit on `<FOLDER_PATH>`, and summarize any high-severity issues."*
 
+* **Secrets, Supply-Chain SBOM & Code SAST (`cloud-sec` / `container-sec`):**
+  > *"Scan `<TARGET_REPO_OR_FOLDER>` inside Docker using `gitleaks`, `trivy`, and `semgrep` to catch leaked API keys, vulnerable dependencies, and insecure code patterns, then open a draft PR with fixes."*
+
 ---
 
-### 2. Run Red, Blue & Purple Team Workflows
+### 2. Run Red, Blue & Purple Team Workflows (Across Cloud, Container & AI)
 
-* **Red Team (`red-team`, authorized targets in `agents/scope.yaml` only; public targets for GitHub Cloud or private LAN targets on self-hosted Option B):**
-  > *"Run a `red-team` check against our authorized target `<AUTHORIZED_DOMAIN_OR_CIDR>` (for example, `<authorized-staging.example.com>` in cloud mode, or `staging.internal.lab` on a self-hosted node) using `httpx` and `nuclei` for `<SEVERITY_LEVELS>` (for example, `high,critical`) issues only."*
+* **Red Team (`red-team`, authorized targets in `agents/scope.yaml` only):**
+  * **Cloud & Perimeter Exposure** (public targets for GitHub Cloud, or private LAN targets on self-hosted Option B):
+    > *"Run a `red-team` check against `<AUTHORIZED_DOMAIN_OR_CIDR>` (for example, `<authorized-staging.example.com>`) using `httpx` and `nuclei` for `<SEVERITY_LEVELS>` (`high,critical`) issues and exposed cloud endpoints."*
+  * **Container Breakout / Misconfig Simulation:**
+    > *"Run a `red-team` audit against `<DOCKERFILE_OR_K8S_PATH>` inside an isolated sandbox to prove whether `<POD_OR_CONTAINER_NAME>` allows privilege escalation or host socket access."*
+  * **AI / Agentic Red-Teaming:**
+    > *"Run a `red-team` prompt-injection and tool-abuse test against `<AI_APP_OR_MCP_PATH>` in an offline `--network none` sandbox to test for command injection or secret leakage."*
 
 * **Blue Team (`blue-team`):**
-  > *"Ask `blue-team` to inspect `<LOG_OR_PCAP_PATH>` (or draft Falco detection rules for `<CONTAINER_OR_SERVICE_NAME>` in namespace `<K8S_NAMESPACE>`) to detect unexpected interactive shells or `/var/run/docker.sock` access."*
+  * **Cloud Audit & IAM Anomaly Detection:**
+    > *"Ask `blue-team` to inspect `<CLOUD_LOG_OR_TRAIL_PATH>` (for example, `logs/cloudtrail.json`) and draft Sigma or alert rules for `<IAM_OR_CLOUD_ACTIVITY>` (such as wildcard role changes or public bucket exposure)."*
+  * **Container Runtime & Network Containment:**
+    > *"Ask `blue-team` to inspect `<CONTAINER_LOG_OR_ALERT_PATH>` or draft least-privilege Falco rules and a zero-trust Kubernetes `NetworkPolicy` for `<CONTAINER_OR_SERVICE_NAME>` in `<K8S_NAMESPACE>`."*
+  * **AI Tool & Secret-Egress Detection:**
+    > *"Ask `blue-team` to write YARA and audit rules for `<AI_REPO_OR_LOG_PATH>` to detect suspicious outbound tool calls, encoded secret exfiltration, or prompt-injection markers."*
 
-* **Purple Team (`purple-team`, runs inside the runner's local Docker daemon using `cyber-toolbox:latest` built by the workflow, a `Dockerfile` in a repo, or any public registry image, not a container running only on your laptop):**
-  > *"Run a `purple-team` verification inside an offline `--network none` Docker container on the runner using `<IMAGE_TAG_OR_DOCKERFILE_PATH>` (default: `cyber-toolbox:latest`, a public image such as `ubuntu:24.04`, or built from `<OWNER/REPO:Dockerfile>`) to confirm non-root execution (`id`) and dropped Linux capabilities (`capsh --print`)."*
+* **Purple Team (`purple-team`):**
+  * **Cloud Policy Verification:**
+    > *"Run a `purple-team` check against `<TERRAFORM_OR_POLICY_PATH>` using `checkov` and our policy rules to prove that `<INSECURE_CLOUD_PATTERN>` (for example, public S3 ACLs or `*:*` IAM) is caught automatically."*
+  * **Container Hardening Verification** (uses `cyber-toolbox:latest` built by the workflow, a `Dockerfile` in a repo, or a public registry image inside the runner's Docker daemon):
+    > *"Run a `purple-team` verification inside an offline `--network none` Docker container using `<IMAGE_TAG_OR_DOCKERFILE_PATH>` (default: `cyber-toolbox:latest`, or `<OWNER/REPO:Dockerfile>`) to confirm non-root execution (`id`) and dropped Linux capabilities (`capsh --print`)."*
+  * **AI Guardrail Simulation:**
+    > *"Run a `purple-team` test inside an offline `--network none` sandbox feeding `<TEST_INJECTION_PAYLOAD_OR_PATH>` to `<MCP_OR_AGENT_PATH>` to verify input validation blocks shell execution and file traversal."*
 
 ---
 
