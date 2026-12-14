@@ -5,7 +5,7 @@
 <h1 align="center">AegisOps</h1>
 
 <p align="center">
-  <strong>Autonomous Cloud, Container &amp; AI Security Agent Operations — \$0/mo Ready, Sandbox-Isolated, and Controllable From Your Phone</strong>
+  <strong>Autonomous Cloud, Container &amp; AI Security Agent Operations — Sandbox-Isolated and Controllable From Your Phone</strong>
 </p>
 
 <p align="center">
@@ -22,7 +22,7 @@
 
 **AegisOps** (`ritvikindupuri/aegis-ops`) is an open-source, autonomous cybersecurity operations and remediation platform built to run **while you sleep** — both as a personal 24/7 cyber lab and as a company-ready DevSecOps automation pipeline.
 
-Instead of dumping raw scanner noise, AegisOps pairs frontier coding and security agents (**Claude Code** and **Google Antigravity**) with isolated execution sandboxes (**Docker**, **Incus KVM MicroVMs**, and **Modal** on-demand burst compute), strict target-scope gating, isolated Git worktree remediation, **SARIF 2.1.0** reporting, draft pull requests, and instant mobile control — all deployable at **\$0/month** across **GitHub Actions + Codespaces**, **WSL2 / local Linux**, or **Oracle Cloud Always Free**.
+Instead of dumping raw scanner noise, AegisOps pairs frontier coding and security agents (**Claude Code** and **Google Antigravity**) with isolated execution sandboxes (**Docker**, **Incus KVM MicroVMs**, and **Modal** on-demand burst compute), strict target-scope gating, isolated Git worktree remediation, **SARIF 2.1.0** reporting, draft pull requests, and instant mobile control — deployable across **GitHub Actions + Codespaces**, **WSL2 / local Linux**, or **Oracle Cloud Always Free**.
 
 > Looking for deep architectural internals or verification outputs? Read the [Technical Documentation](docs/TECHNICAL_DOCUMENTATION.md) and the [Verification & Benchmark Results](docs/RESULTS.md).
 
@@ -86,9 +86,9 @@ For full isolation guarantees, filesystem layout, and protocol details, see [doc
 
 ## Setup Instructions
 
-Choose the **\$0** deployment path that fits your workflow:
+Choose the deployment path that fits your workflow (all options work on free tiers with **\$0** infrastructure cost):
 
-### Option A — 100% Free Cloud (GitHub Actions + Codespaces, No Credit Card)
+### Option A — Free Cloud (GitHub Actions + Codespaces, No Credit Card)
 
 1. **Fork or clone the repository:**
    ```bash
@@ -129,7 +129,7 @@ Choose the **\$0** deployment path that fits your workflow:
    python3 runner/overnight_runner.py --dry-run --worktree
    ```
 
-*(Optional)* Enable `$0`-idle GPU / x86_64 burst via Modal:
+*(Optional)* Enable on-demand GPU / x86_64 burst via Modal:
 ```bash
 modal token new
 python3 sandboxes/sandbox_ctl.py run-once --backend modal --gpu T4 --cmd "nvidia-smi"
@@ -302,7 +302,7 @@ For permanent access, bind T3 Code or `ntfy` to a named **Cloudflare Tunnel** pr
   python3 sandboxes/sandbox_ctl.py exec --backend incus_vm --name sbx-vm --cmd "uname -a"
   python3 sandboxes/sandbox_ctl.py destroy --backend incus_vm --name sbx-vm
   ```
-* **Zero-idle cloud x86_64 & NVIDIA T4 GPU burst (Modal free tier):**
+* **On-demand cloud x86_64 & NVIDIA T4 GPU burst (Modal):**
   ```bash
   python3 sandboxes/sandbox_ctl.py run-once --backend modal --cmd "uname -m && nmap --version"
   python3 sandboxes/sandbox_ctl.py run-once --backend modal --gpu T4 --cmd "nvidia-smi && hashcat --version"
