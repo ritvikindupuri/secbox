@@ -206,115 +206,108 @@ Reply with "SecBox Dot online" and list the quick commands I can send you.
 
 ## Usage Guide (Talking to `SecBox Dot`)
 
-Once **`SecBox Dot`** is configured and initialized in your ChatGPT mobile or web app, you operate SecBox using plain, natural-language prompts with no terminal commands required.
+Once **`SecBox Dot`** is configured and initialized in your ChatGPT mobile or web app, you operate SecBox using natural-language prompts with no terminal commands required.
 
-### What Happens When You Message `SecBox Dot`
+### How Much Context Do You Need to Give `Dot`?
 
-1. **You text or speak to `SecBox Dot` on your phone** (for example: *"Run a container security audit on our Kubernetes manifests"*).
-2. **`Dot` dispatches the job and finishes in ~2 seconds:** ChatGPT does **not** run security tools or Docker inside ChatGPT's own sandbox and does **not** stay open burning your ChatGPT usage. `Dot` simply sends a single GitHub Actions trigger (`cyber-audit.yml`) with your chosen role and prompt.
-3. **GitHub's cloud handles all compute and Docker containers:** GitHub spins up a fresh, disposable cloud Ubuntu VM, builds and launches the isolated **`cyber-toolbox` Docker container**, runs the scanners and **Gemini CLI**, exports findings and reports, opens a draft PR with fixes, and tears the VM down automatically.
-4. **You check back or get pinged when it finishes:** Ask `Dot` for status or PR summaries anytime, or let `ntfy` and GitHub Mobile notify your phone when fixes are ready to review.
+Because your setup message already pins the `ritvikindupuri/secbox` repository and `cyber-audit.yml` workflow:
+
+* **No extra context is needed** to check run status, list open pull requests, or audit files already inside `secbox` (such as `labs/vulnerable-stack/`).
+* **You must name the exact target** whenever you want to audit something external, such as:
+  * **Another GitHub repo:** include the repo URL or `<owner>/<repo>` (and make sure it is listed in `agents/scope.yaml`).
+  * **A specific container image:** include the image name and tag (for example, `nginx:1.25` or `ghcr.io/org/app:latest`). Note that SecBox in GitHub Actions cannot see containers running privately on your laptop.
+  * **An authorized network or domain:** include the exact domain or CIDR (and add it to `agents/scope.yaml`, otherwise the Scope Gate will block the run).
+  * **A specific folder or file:** name the exact path inside the repo (for example, `infra/terraform/` or `Dockerfile`).
+
+### What Happens Behind the Scenes
+
+1. **You text or speak to `SecBox Dot` on your phone** with the target and goal.
+2. **`Dot` dispatches the job and finishes in ~2 seconds:** ChatGPT does **not** run scanners or Docker inside ChatGPT's own sandbox and does **not** stay open burning your ChatGPT usage. `Dot` simply passes your `role` and `task_prompt` to GitHub Actions (`cyber-audit.yml`).
+3. **GitHub's cloud runs the Docker containers and Gemini CLI:** GitHub spins up a fresh cloud Ubuntu VM, launches the isolated **`cyber-toolbox` Docker container**, runs the security tools and **Gemini CLI**, opens a draft PR with fixes, and tears down the VM automatically.
+4. **You review results on your phone:** Ask `Dot` for status or PR summaries anytime, or wait for `ntfy` and GitHub Mobile alerts.
 
 ---
 
 ### 1. Run Cloud, Container & AI Security Audits
 
-Ask `SecBox Dot` to audit a repository, infrastructure config, container setup, or AI tool server and draft fixes:
-
 * **Cloud & IAM Security (`cloud-sec`):**
-  > *"Run a cloud security audit on our Terraform configs, flag any wildcard IAM permissions or public exposure, and open a draft PR with least-privilege fixes."*
+  > *"Run a `cloud-sec` audit on `labs/vulnerable-stack/terraform/main.tf` in `secbox`, flag any wildcard IAM permissions or public exposure, and open a draft PR with least-privilege fixes."*
 
 * **Container & Kubernetes Security (`container-sec`):**
-  > *"Scan the Dockerfiles and Kubernetes manifests in the benchmark lab for root containers, privileged flags, and host socket mounts, then draft hardened replacements."*
+  > *"Run a `container-sec` scan on `labs/vulnerable-stack/container/Dockerfile` and `k8s-deployment.yaml`, check for root users and privileged flags, and open a draft PR with hardened configs."*
+
+* **Public Container Image Audit (`container-sec`):**
+  > *"Run a `container-sec` Trivy vulnerability scan on the public image `python:3.11-slim` inside Docker and report any critical CVEs and a safer base image."*
 
 * **AI & MCP Security (`ai-sec`):**
-  > *"Audit our MCP tool server for command injection, path traversal, hardcoded secrets, and indirect prompt injection, and propose a patched version."*
+  > *"Run an `ai-sec` audit on `labs/vulnerable-stack/ai-mcp/mock_mcp_server.py`, check for command injection, path traversal, and hardcoded secrets, and open a draft PR with the patched code."*
 
-* **Full Stack Sweep:**
-  > *"Run tonight's full security audit across Cloud, Container, and AI Security on main and notify me when the draft PRs are ready."*
+* **Audit Another Repository (must be allowlisted in `agents/scope.yaml`):**
+  > *"Clone `<https://github.com/OWNER/REPO>` inside an isolated Docker sandbox, run a `cloud-sec` and `container-sec` audit on `deploy/`, and summarize any high-severity issues."*
 
 ---
 
 ### 2. Run Red, Blue & Purple Team Workflows
 
-* **Red Team (`red-team`, authorized targets only):**
-  > *"Map the attack surface of our authorized internal lab domain and verify if any high-severity endpoints are exposed."*
+* **Red Team (`red-team`, authorized targets in `agents/scope.yaml` only):**
+  > *"Run a `red-team` check against our authorized staging domain `<staging.example.internal>` using `httpx` and `nuclei` for high and critical issues only."*
 
 * **Blue Team (`blue-team`):**
-  > *"Draft least-privilege Falco detection rules to catch unexpected interactive shells or Docker socket access inside our containers."*
+  > *"Ask `blue-team` to draft least-privilege Falco detection rules for `cyber-toolbox` containers to alert on unexpected interactive shells or `/var/run/docker.sock` access."*
 
 * **Purple Team (`purple-team`):**
-  > *"Run a safe container-isolation verification drill in an offline sandbox to confirm capability drops and no-new-privileges are enforced."*
+  > *"Run a `purple-team` verification inside an offline `--network none` Docker container to confirm non-root execution (`id`) and dropped Linux capabilities (`capsh --print`)."*
 
 ---
 
-### 3. Check Live Runs, Findings & Reports
+### 3. Check Live Runs, Findings & Pull Requests
 
-Check progress or ask for plain-English summaries of scan results anytime from your phone:
+Because `Dot` already knows your `ritvikindupuri/secbox` repo, these prompts need zero extra context:
 
 * **Live Run Status:**
-  > *"Check the status of the latest audit run. Is it still running, or did anything fail?"*
+  > *"Check the status of the latest `cyber-audit.yml` run. Is it still running, or did anything fail?"*
 
-* **Recent History:**
-  > *"Summarize the last 5 security runs and tell me which checks passed or errored."*
+* **Recent Run History:**
+  > *"List the last 5 runs of `cyber-audit.yml` with their status, conclusion, and links."*
 
-* **Findings Breakdown:**
-  > *"What were the highest-severity Cloud and Container security findings from the latest run?"*
+* **Review Open Fix Pull Requests:**
+  > *"List all open PRs in `secbox` created by our agents and summarize what files each PR changes."*
 
----
-
-### 4. Review & Manage Agent Fix Pull Requests
-
-Inspect code remediations generated by Gemini CLI in isolated branches before merging:
-
-* **List Pending Fixes:**
-  > *"What security fix PRs are currently open and waiting for my review?"*
-
-* **Risk & Diff Summary:**
-  > *"Summarize the changes in the container hardening PR. Did it break any ports or startup commands?"*
-
-* **Targeted Follow-Up:**
-  > *"Re-run the AI security audit in dry-run mode to verify our scope rules before I merge."*
+* **Dry-Run Scope Check:**
+  > *"Trigger `cyber-audit.yml` with `dry_run: true` on `main` to verify our `scope.yaml` and backlog before running live."*
 
 ---
 
-### 5. Queue Tasks for Overnight Execution
+### 4. Queue Tasks for Overnight Execution
 
-Brainstorm work during the day and queue it cleanly into GitHub Issues for your overnight runs:
+Log specific targets and instructions into GitHub Issues for scheduled runs:
 
-* **Queue a Future Audit:**
-  > *"Queue a cloud security task for tonight to check our S3 bucket policies and SSH security group rules."*
+* **Queue a Specific Cloud Audit:**
+  > *"Create a GitHub Issue for `cloud-sec` to audit `<repo-or-folder>` S3 bucket policies and SSH ingress rules (`0.0.0.0/0`) during tonight's run."*
 
 * **Queue a Detection Rule Task:**
-  > *"Log an issue for Blue Team to write YARA and Falco rules for suspicious outbound curl activity from worker containers."*
+  > *"Create a GitHub Issue for `blue-team` to write YARA and Falco rules detecting unexpected outbound `curl` or shell spawns in `cyber-toolbox`."*
 
 ---
 
-### 6. Request Offline Sandboxes, MicroVMs & GPU Bursts
+### 5. Offline Isolation, MicroVMs & GPU Bursts
 
-Tell `SecBox Dot` when a task needs stricter isolation or extra compute:
+* **Offline Zero-Network Mode (Works in GitHub Actions & Self-Hosted):**
+  > *"Run the `ai-sec` audit on `labs/vulnerable-stack/ai-mcp/` inside Docker with `--network none` so the sandbox has zero outbound internet access."*
 
-* **Strict Offline Isolation:**
-  > *"Run the AI security audit inside an offline zero-network sandbox so nothing can make outbound calls."*
-
-* **KVM MicroVM Isolation:**
-  > *"Execute this untrusted script analysis inside a hardware-isolated KVM MicroVM instead of a shared-kernel container."*
-
-* **On-Demand GPU Burst:**
-  > *"Queue a GPU-accelerated burst job on Modal for heavy hash auditing and tear it down as soon as it finishes."*
+* **KVM MicroVMs & Modal GPU Bursts (Self-Hosted / VPS Only):**
+  Standard GitHub Actions runners use Docker containers only. If you have deployed Option B on a KVM-capable Linux host or configured a Modal token, tell `Dot` to log a task specifying that backend:
+  > *"Create a task issue to analyze `<sample-path>` inside an `incus_vm` KVM MicroVM (or run `hashcat` on `modal` with `--gpu T4`) on our self-hosted node."*
 
 ---
 
-### 7. Enforce Scope & Morning Briefings
+### 6. Morning Briefings & Scope Checks
 
-* **Verify Scope Boundaries:**
-  > *"Check if `10.0.0.0/8` and `*.internal.lab` are authorized in our scope allowlist before running any active scans."*
+* **Verify Scope Allowlist:**
+  > *"Check `agents/scope.yaml` in `secbox` and tell me which domains, CIDRs, and repos are currently authorized."*
 
-* **Test Safety Guardrails:**
-  > *"What happens if a task tries to scan an external domain that isn't listed in scope?"*
-
-* **Morning Briefing:**
-  > *"Give me a 3-bullet morning summary of what SecBox scanned overnight, what got blocked, and which PRs I should review first."*
+* **Morning Summary:**
+  > *"Check the latest completed runs and open PRs in `secbox`, and give me a 3-bullet summary of what ran, what got blocked, and which PR I should review first."*
 
 ---
 
