@@ -230,51 +230,53 @@ Because your setup message already pins the `ritvikindupuri/secbox` repository a
 
 ### 1. Run Cloud, Container & AI Security Audits
 
+Replace the `<PLACEHOLDER>` values with your target path, image, or repository (or use the built-in `labs/vulnerable-stack/` examples):
+
 * **Cloud & IAM Security (`cloud-sec`):**
-  > *"Run a `cloud-sec` audit on `labs/vulnerable-stack/terraform/main.tf` in `secbox`, flag any wildcard IAM permissions or public exposure, and open a draft PR with least-privilege fixes."*
+  > *"Run a `cloud-sec` audit on `<TERRAFORM_OR_IAC_PATH>` (for example, `labs/vulnerable-stack/terraform/main.tf`) in `<GITHUB_OWNER/REPO>` (default: `secbox`), flag any wildcard IAM permissions or public exposure, and open a draft PR with least-privilege fixes."*
 
 * **Container & Kubernetes Security (`container-sec`):**
-  > *"Run a `container-sec` scan on `labs/vulnerable-stack/container/Dockerfile` and `k8s-deployment.yaml`, check for root users and privileged flags, and open a draft PR with hardened configs."*
+  > *"Run a `container-sec` scan on `<DOCKERFILE_OR_K8S_PATH>` (for example, `labs/vulnerable-stack/container/`), check for root users, privileged flags, and host socket mounts, and open a draft PR with hardened configs."*
 
-* **Public Container Image Audit (`container-sec`):**
-  > *"Run a `container-sec` Trivy vulnerability scan on the public image `python:3.11-slim` inside Docker and report any critical CVEs and a safer base image."*
+* **Container Image Vulnerability Scan (`container-sec`):**
+  > *"Run a `container-sec` Trivy vulnerability scan on the container image `<IMAGE_NAME:TAG>` (for example, `python:3.11-slim`) inside Docker, and report any critical CVEs and a safer base image."*
 
 * **AI & MCP Security (`ai-sec`):**
-  > *"Run an `ai-sec` audit on `labs/vulnerable-stack/ai-mcp/mock_mcp_server.py`, check for command injection, path traversal, and hardcoded secrets, and open a draft PR with the patched code."*
+  > *"Run an `ai-sec` audit on `<MCP_OR_AGENT_FILE_PATH>` (for example, `labs/vulnerable-stack/ai-mcp/mock_mcp_server.py`), check for command injection, path traversal, and hardcoded secrets, and open a draft PR with patched code."*
 
-* **Audit Another Repository (must be allowlisted in `agents/scope.yaml`):**
-  > *"Clone `<https://github.com/OWNER/REPO>` inside an isolated Docker sandbox, run a `cloud-sec` and `container-sec` audit on `deploy/`, and summarize any high-severity issues."*
+* **Audit an External Repository (must be allowlisted in `agents/scope.yaml`):**
+  > *"Clone `<https://github.com/OWNER/REPO>` inside an isolated Docker sandbox, run a `cloud-sec` and `container-sec` audit on `<FOLDER_PATH>`, and summarize any high-severity issues."*
 
 ---
 
 ### 2. Run Red, Blue & Purple Team Workflows
 
 * **Red Team (`red-team`, authorized targets in `agents/scope.yaml` only):**
-  > *"Run a `red-team` check against our authorized staging domain `<staging.example.internal>` using `httpx` and `nuclei` for high and critical issues only."*
+  > *"Run a `red-team` check against our authorized target `<AUTHORIZED_DOMAIN_OR_CIDR>` (for example, `staging.internal.lab`) using `httpx` and `nuclei` for `<SEVERITY_LEVELS>` (for example, `high,critical`) issues only."*
 
 * **Blue Team (`blue-team`):**
-  > *"Ask `blue-team` to draft least-privilege Falco detection rules for `cyber-toolbox` containers to alert on unexpected interactive shells or `/var/run/docker.sock` access."*
+  > *"Ask `blue-team` to draft least-privilege Falco detection rules for `<CONTAINER_OR_SERVICE_NAME>` (for example, `cyber-toolbox`) in namespace `<K8S_NAMESPACE>` to alert on unexpected interactive shells or `/var/run/docker.sock` access."*
 
 * **Purple Team (`purple-team`):**
-  > *"Run a `purple-team` verification inside an offline `--network none` Docker container to confirm non-root execution (`id`) and dropped Linux capabilities (`capsh --print`)."*
+  > *"Run a `purple-team` verification inside an offline `--network none` Docker container running `<IMAGE_NAME:TAG>` (default: `cyber-toolbox:latest`) to confirm non-root execution (`id`) and dropped Linux capabilities (`capsh --print`)."*
 
 ---
 
 ### 3. Check Live Runs, Findings & Pull Requests
 
-Because `Dot` already knows your `ritvikindupuri/secbox` repo, these prompts need zero extra context:
+Because `Dot` already knows your `<GITHUB_OWNER/REPO>` (`ritvikindupuri/secbox`), these prompts only need placeholders when filtering:
 
 * **Live Run Status:**
-  > *"Check the status of the latest `cyber-audit.yml` run. Is it still running, or did anything fail?"*
+  > *"Check the status of the latest `cyber-audit.yml` run on branch `<BRANCH_NAME>` (default: `main`). Is it still running, or did anything fail?"*
 
 * **Recent Run History:**
-  > *"List the last 5 runs of `cyber-audit.yml` with their status, conclusion, and links."*
+  > *"List the last `<COUNT>` (for example, `5`) runs of `cyber-audit.yml` with their status, conclusion, and links."*
 
 * **Review Open Fix Pull Requests:**
-  > *"List all open PRs in `secbox` created by our agents and summarize what files each PR changes."*
+  > *"List all open PRs in `<GITHUB_OWNER/REPO>` (default: `secbox`) created by our agents and summarize what files `<PR_NUMBER_OR_ALL>` changes."*
 
 * **Dry-Run Scope Check:**
-  > *"Trigger `cyber-audit.yml` with `dry_run: true` on `main` to verify our `scope.yaml` and backlog before running live."*
+  > *"Trigger `cyber-audit.yml` with `dry_run: true` on `<BRANCH_NAME>` (default: `main`) to verify `agents/scope.yaml` and `tasks/backlog.yaml` before running live."*
 
 ---
 
@@ -283,31 +285,31 @@ Because `Dot` already knows your `ritvikindupuri/secbox` repo, these prompts nee
 Log specific targets and instructions into GitHub Issues for scheduled runs:
 
 * **Queue a Specific Cloud Audit:**
-  > *"Create a GitHub Issue for `cloud-sec` to audit `<repo-or-folder>` S3 bucket policies and SSH ingress rules (`0.0.0.0/0`) during tonight's run."*
+  > *"Create a GitHub Issue for `cloud-sec` to audit `<REPO_OR_FOLDER_PATH>` for `<CHECK_FOCUS>` (for example, `S3 bucket policies and 0.0.0.0/0 SSH ingress`) during tonight's run."*
 
 * **Queue a Detection Rule Task:**
-  > *"Create a GitHub Issue for `blue-team` to write YARA and Falco rules detecting unexpected outbound `curl` or shell spawns in `cyber-toolbox`."*
+  > *"Create a GitHub Issue for `blue-team` to write `<RULE_TYPE>` rules (for example, `YARA and Falco`) detecting `<BEHAVIOR_TO_DETECT>` in `<CONTAINER_OR_WORKLOAD_NAME>`."*
 
 ---
 
 ### 5. Offline Isolation, MicroVMs & GPU Bursts
 
 * **Offline Zero-Network Mode (Works in GitHub Actions & Self-Hosted):**
-  > *"Run the `ai-sec` audit on `labs/vulnerable-stack/ai-mcp/` inside Docker with `--network none` so the sandbox has zero outbound internet access."*
+  > *"Run the `<ROLE_NAME>` (for example, `ai-sec`) audit on `<TARGET_PATH>` inside Docker with `--network none` so the sandbox has zero outbound internet access."*
 
 * **KVM MicroVMs & Modal GPU Bursts (Self-Hosted / VPS Only):**
   Standard GitHub Actions runners use Docker containers only. If you have deployed Option B on a KVM-capable Linux host or configured a Modal token, tell `Dot` to log a task specifying that backend:
-  > *"Create a task issue to analyze `<sample-path>` inside an `incus_vm` KVM MicroVM (or run `hashcat` on `modal` with `--gpu T4`) on our self-hosted node."*
+  > *"Create a task issue to analyze `<UNTRUSTED_SAMPLE_PATH>` inside an `incus_vm` KVM MicroVM (or run `<GPU_COMMAND>` on `modal` with `--gpu <GPU_TYPE>`, such as `T4`) on our self-hosted node."*
 
 ---
 
 ### 6. Morning Briefings & Scope Checks
 
 * **Verify Scope Allowlist:**
-  > *"Check `agents/scope.yaml` in `secbox` and tell me which domains, CIDRs, and repos are currently authorized."*
+  > *"Check `agents/scope.yaml` in `<GITHUB_OWNER/REPO>` (default: `secbox`) and tell me if `<TARGET_DOMAIN_CIDR_OR_REPO>` is currently authorized."*
 
 * **Morning Summary:**
-  > *"Check the latest completed runs and open PRs in `secbox`, and give me a 3-bullet summary of what ran, what got blocked, and which PR I should review first."*
+  > *"Check the latest completed runs and open PRs in `<GITHUB_OWNER/REPO>` (default: `secbox`) from the last `<TIME_WINDOW>` (for example, `12 hours`), and give me a 3-bullet summary of what ran, what got blocked, and which PR I should review first."*
 
 ---
 
