@@ -1,0 +1,147 @@
+openapi: 3.1.0
+info:
+  title: Cyber Agent Infra — ChatGPT Dot Controller
+  description: >
+    Allows a ChatGPT Custom GPT ("Dot") on your phone to trigger Nightly Cyber Agent Audit
+    runs, check live workflow status, inspect open fix PRs, and queue new tasks via GitHub Issues.
+  version: 1.0.0
+servers:
+  - url: https://api.github.com
+paths:
+  /repos/{owner}/{repo}/actions/workflows/cyber-audit.yml/dispatches:
+    post:
+      operationId: triggerCyberAudit
+      summary: Trigger a Cyber Agent Infra workflow run
+      parameters:
+        - name: owner
+          in: path
+          required: true
+          schema:
+            type: string
+            default: ritvikindupuri
+        - name: repo
+          in: path
+          required: true
+          schema:
+            type: string
+            default: cyber-agent-infra
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - ref
+              properties:
+                ref:
+                  type: string
+                  default: main
+                inputs:
+                  type: object
+                  properties:
+                    dry_run:
+                      type: string
+                      description: '"true" or "false"'
+                      default: "false"
+                    role:
+                      type: string
+                      description: Specialist persona (cloud-sec, container-sec, ai-sec, red-team, blue-team, purple-team)
+                    task_prompt:
+                      type: string
+                      description: Ad-hoc security audit or remediation prompt
+      responses:
+        "204":
+          description: Workflow run queued
+  /repos/{owner}/{repo}/actions/runs:
+    get:
+      operationId: listAuditRuns
+      summary: List recent GitHub Actions runs and statuses
+      parameters:
+        - name: owner
+          in: path
+          required: true
+          schema:
+            type: string
+            default: ritvikindupuri
+        - name: repo
+          in: path
+          required: true
+          schema:
+            type: string
+            default: cyber-agent-infra
+        - name: per_page
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 5
+      responses:
+        "200":
+          description: Recent workflow runs
+  /repos/{owner}/{repo}/pulls:
+    get:
+      operationId: listAgentPullRequests
+      summary: List open pull requests created by cyber agents
+      parameters:
+        - name: owner
+          in: path
+          required: true
+          schema:
+            type: string
+            default: ritvikindupuri
+        - name: repo
+          in: path
+          required: true
+          schema:
+            type: string
+            default: cyber-agent-infra
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+            default: open
+      responses:
+        "200":
+          description: Open pull requests
+  /repos/{owner}/{repo}/issues:
+    post:
+      operationId: createCyberTaskIssue
+      summary: Queue a new cyber task or finding note as a GitHub Issue
+      parameters:
+        - name: owner
+          in: path
+          required: true
+          schema:
+            type: string
+            default: ritvikindupuri
+        - name: repo
+          in: path
+          required: true
+          schema:
+            type: string
+            default: cyber-agent-infra
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - title
+              properties:
+                title:
+                  type: string
+                body:
+                  type: string
+      responses:
+        "201":
+          description: Issue created
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+security:
+  - bearerAuth: []

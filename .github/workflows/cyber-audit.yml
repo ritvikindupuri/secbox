@@ -11,6 +11,16 @@ on:
         required: false
         default: false
         type: boolean
+      role:
+        description: "Optional specialist role override (cloud-sec, container-sec, ai-sec, red-team, blue-team, purple-team)"
+        required: false
+        default: ""
+        type: string
+      task_prompt:
+        description: "Optional ad-hoc task prompt dispatched from ChatGPT Dot or phone"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: write
@@ -62,6 +72,29 @@ jobs:
           if [ ! -f tasks/backlog.yaml ]; then
             sed "s|/opt/cyber-agent-infra|${{ github.workspace }}|g" tasks/backlog.example.yaml > tasks/backlog.yaml
           fi
+          if [ -n "${{ inputs.task_prompt }}" ]; then
+            python3 - <<'PY'
+          import os, yaml
+          role = os.environ.get("INPUT_ROLE") or "container-sec"
+          prompt = os.environ["INPUT_PROMPT"]
+          ws = os.environ["GITHUB_WORKSPACE"]
+          data = {
+              "tasks": [{
+                  "id": "adhoc-phone-task",
+                  "role": role,
+                  "agent": "claude",
+                  "status": "pending",
+                  "target": ws,
+                  "prompt": prompt,
+              }]
+          }
+          with open("tasks/backlog.yaml", "w", encoding="utf-8") as f:
+              yaml.safe_dump(data, f, sort_keys=False)
+          PY
+          fi
+        env:
+          INPUT_ROLE: ${{ inputs.role }}
+          INPUT_PROMPT: ${{ inputs.task_prompt }}
 
       - name: Run deterministic sandbox baseline (Trivy, Checkov, Bandit)
         run: |

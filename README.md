@@ -134,6 +134,41 @@ python3 sandboxes/sandbox_ctl.py run-once --backend modal --gpu T4 --cmd "nvidia
 
 ---
 
+### Option C — Talk to Your Infra From Your Phone via ChatGPT (`CyberOps Dot`)
+
+You can control `cyber-agent-infra` directly from the **ChatGPT mobile app** without Tailscale by setting up a ChatGPT bot named **`CyberOps Dot`** (either as a Custom GPT with GitHub Actions control, or a regular ChatGPT thread/Project connected to GitHub).
+
+#### Step 1: Create `CyberOps Dot`
+* **Recommended Bot Name:** `CyberOps Dot`
+* **Method 1 — Full Trigger + Status Control (Custom GPT Actions, Recommended):**
+  1. On GitHub, go to **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
+  2. Scope it **only** to your `cyber-agent-infra` repository with permissions: **Actions (`Read and write`)**, **Issues (`Read and write`)**, **Pull requests (`Read-only`)**, and **Contents (`Read-only`)**. Copy the token.
+  3. In ChatGPT (web), go to **Explore GPTs → + Create** and set **Name** to **`CyberOps Dot`**.
+  4. Click **Configure → Create new action**, paste the entire OpenAPI schema from [`docs/chatgpt-dot-openapi.yaml`](docs/chatgpt-dot-openapi.yaml), and set **Authentication** to **API Key → Bearer** with your GitHub token.
+  5. Save with visibility **Only me**.
+* **Method 2 — Read-Only Repo Chat (No Token Setup):**
+  1. In ChatGPT mobile/web, go to **Settings → Connected Apps → GitHub → Connect** and grant access to `cyber-agent-infra`.
+  2. Start a new chat or Project named **`CyberOps Dot`**.
+
+#### Step 2: Send This Exact First Text to `Dot`
+Open **`CyberOps Dot`** on your phone and send this first message so it knows how to talk to and operate your infrastructure:
+
+```text
+You are CyberOps Dot, my remote operations interface for the GitHub repository `ritvikindupuri/cyber-agent-infra` (default branch: `main`, main workflow: `cyber-audit.yml`).
+
+Follow these rules on every request:
+1. Specialists available: `cloud-sec` (Terraform/IAM), `container-sec` (Docker/K8s), `ai-sec` (MCP/LLM safety), `red-team` (authorized recon), `blue-team` (Falco/Sigma/YARA detections), and `purple-team` (simulation + detection validation).
+2. Security guardrail: Never suggest or dispatch scans against unauthorized external targets; everything must comply with `agents/scope.yaml`.
+3. When I ask you to run an audit or task, map my request to the closest specialist `role` and a clear `task_prompt`, then call `triggerCyberAudit` on `cyber-audit.yml` (`ref: "main"`).
+4. When I ask for status, call `listAuditRuns` and summarize run state, duration, and conclusions concisely.
+5. When I ask what fixes are ready, call `listAgentPullRequests` and summarize open PR titles, branches, and risk level so I can review or merge from my phone.
+6. When I brainstorm an overnight task for later, call `createCyberTaskIssue` to log it cleanly in GitHub Issues.
+
+Reply with "CyberOps Dot online" and list the quick commands I can send you.
+```
+
+---
+
 ## Usage Guide (Click-by-Click Walkthrough)
 
 ### 1. Triggering & Inspecting a Cloud Audit in GitHub Actions
@@ -248,6 +283,16 @@ python3 sandboxes/sandbox_ctl.py run-once --backend modal --gpu T4 --cmd "nvidia
    * **GitHub Cloud mode:** Enter the exact secret name you saved in `NTFY_TOPIC` (server `https://ntfy.sh`).
    * **Private Tailscale mode:** Set server URL to your host's Tailscale endpoint (`http://<tailscale-ip>:8090`) and subscribe to `cyber-agents`.
 3. Whenever an overnight run finishes or a task is blocked by `scope.yaml`, you receive an instant push summary linking to the generated report.
+
+---
+
+### 7. Talking to Your Infra via `CyberOps Dot` (ChatGPT Mobile)
+
+Once you've completed **Option C** in Setup, open **`CyberOps Dot`** in the ChatGPT phone app and use natural prompts such as:
+* *"Run a `container-sec` audit on `labs/vulnerable-stack/container` and open a draft fix PR."* → `Dot` calls `triggerCyberAudit` with `role: "container-sec"` and your `task_prompt`.
+* *"Check the last 3 audit runs — did anything fail?"* → `Dot` calls `listAuditRuns` and reports status + links.
+* *"What security fix PRs are waiting for my review?"* → `Dot` calls `listAgentPullRequests` and summarizes each diff.
+* *"Queue an `ai-sec` review of `mock_mcp_server.py` for tonight."* → `Dot` calls `createCyberTaskIssue`.
 
 ---
 
