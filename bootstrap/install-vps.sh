@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Cyber Agent Infra Bootstrap (Ubuntu 24.04 — OCI Always Free ARM64 or x86_64 KVM)
+# AegisOps Bootstrap (Ubuntu 24.04 — OCI Always Free ARM64 or x86_64 KVM)
 if [[ $EUID -ne 0 ]]; then
   echo "Run as root: sudo bash $0" >&2
   exit 1
@@ -9,7 +9,7 @@ fi
 
 AGENT_USER="${SUDO_USER:-ubuntu}"
 ARCH="$(uname -m)"
-echo "[*] Bootstrapping Cyber Agent Infra on $(hostname) (${ARCH}) for user=${AGENT_USER}"
+echo "[*] Bootstrapping AegisOps on $(hostname) (${ARCH}) for user=${AGENT_USER}"
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y

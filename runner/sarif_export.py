@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 
-def build_sarif(results: list[dict[str, Any]], tool_name: str = "cyber-agent-infra") -> dict[str, Any]:
+def build_sarif(results: list[dict[str, Any]], tool_name: str = "aegis-ops") -> dict[str, Any]:
     """Build a valid SARIF 2.1.0 document from completed task summaries."""
     rules: list[dict[str, Any]] = []
     sarif_results: list[dict[str, Any]] = []

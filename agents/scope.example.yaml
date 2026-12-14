@@ -9,5 +9,5 @@ authorized:
     - "localhost"
     - "*.internal.lab"
   repos:
-    - "/opt/cyber-agent-infra"
+    - "/opt/aegis-ops"
   allow_wildcards: false

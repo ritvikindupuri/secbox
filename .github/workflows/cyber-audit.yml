@@ -67,10 +67,10 @@ jobs:
       - name: Prepare cloud scope and backlog
         run: |
           if [ ! -f agents/scope.yaml ]; then
-            sed "s|/opt/cyber-agent-infra|${{ github.workspace }}|g" agents/scope.example.yaml > agents/scope.yaml
+            sed "s|/opt/aegis-ops|${{ github.workspace }}|g" agents/scope.example.yaml > agents/scope.yaml
           fi
           if [ ! -f tasks/backlog.yaml ]; then
-            sed "s|/opt/cyber-agent-infra|${{ github.workspace }}|g" tasks/backlog.example.yaml > tasks/backlog.yaml
+            sed "s|/opt/aegis-ops|${{ github.workspace }}|g" tasks/backlog.example.yaml > tasks/backlog.yaml
           fi
           if [ -n "${{ inputs.task_prompt }}" ]; then
             python3 - <<'PY'

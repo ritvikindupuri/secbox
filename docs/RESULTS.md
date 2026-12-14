@@ -1,6 +1,6 @@
 # Verification & Benchmark Results
 
-This document records the verified local checks, benchmark lab targets, and live cloud CI validation status for **Cyber Agent Infra**.
+This document records the verified local checks, benchmark lab targets, and live cloud CI validation status for **AegisOps**.
 
 ---
 
@@ -39,7 +39,7 @@ The following automated checks passed cleanly (`exit code 0`) on the current cod
 ## 3. Cloud CI Validation History
 
 * **Run #1 / Run #2 (`.github/workflows/cyber-audit.yml`):** Caught GitHub Actions startup validation error when `secrets.ANTHROPIC_API_KEY` was referenced inside a step `if:` expression; fixed by passing `ANTHROPIC_API_KEY` through step `env:`.
-* **Run #3 ([Actions Run #49368697187](https://github.com/ritvikindupuri/cyber-agent-infra/actions/runs/49368697187)):** Passed workflow validation and triggered `cyber-audit`, failing during `docker build` when `golang:1.23-bookworm` could not satisfy Go module version constraints for latest security tools; updated `docker/Dockerfile.cyber-toolbox` to `golang:bookworm` for current Go toolchain support.
+* **Run #3 ([Actions Run #49368697187](https://github.com/ritvikindupuri/aegis-ops/actions/runs/49368697187)):** Passed workflow validation and triggered `cyber-audit`, failing during `docker build` when `golang:1.23-bookworm` could not satisfy Go module version constraints for latest security tools; updated `docker/Dockerfile.cyber-toolbox` to `golang:bookworm` for current Go toolchain support.
 
 ---
 

@@ -177,7 +177,7 @@ def _maybe_open_draft_pr(wt_path: Path, branch: str | None, task_id: str, role: 
             "--title",
             f"[{role}] Automated security fix: {task_id}",
             "--body",
-            f"Generated autonomously by `cyber-agent-infra` (`{task_id}`). Review diff and test results before merging.",
+            f"Generated autonomously by `aegis-ops` (`{task_id}`). Review diff and test results before merging.",
         ],
         cwd=str(wt_path),
         text=True,

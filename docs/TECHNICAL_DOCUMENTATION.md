@@ -1,12 +1,12 @@
 # Technical Documentation
 
-Deep-dive engineering reference for **Cyber Agent Infra**: security boundaries, sandbox internals, scope enforcement, SARIF 2.1.0 reporting, and deployment topologies.
+Deep-dive engineering reference for **AegisOps**: security boundaries, sandbox internals, scope enforcement, SARIF 2.1.0 reporting, and deployment topologies.
 
 ---
 
 ## 1. Security Isolation Model
 
-Autonomous cybersecurity agents routinely inspect untrusted repositories, IaC manifests, container images, and external inputs that may contain prompt injection payloads or malicious scripts. Cyber Agent Infra enforces a **3-tier boundary**:
+Autonomous cybersecurity agents routinely inspect untrusted repositories, IaC manifests, container images, and external inputs that may contain prompt injection payloads or malicious scripts. AegisOps enforces a **3-tier boundary**:
 
 1. **Control Plane Separation**
    - `runner/overnight_runner.py`, `T3 Code`, and credential stores run on the control plane.
