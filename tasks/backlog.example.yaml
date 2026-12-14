@@ -22,7 +22,7 @@ tasks:
 
   - id: ai-sec-mcp-audit
     role: ai-sec
-    agent: claude
+    agent: gemini
     status: pending
     target: "/opt/aegis-ops"
     prompt: >

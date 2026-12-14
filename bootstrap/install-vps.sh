@@ -47,7 +47,7 @@ else
   echo "[!] No /dev/kvm detected (expected on OCI Always Free ARM64). Using hardened Docker + optional Modal free-tier sandboxes."
 fi
 
-# 4. Node.js 22 LTS (for T3 Code + Claude Code)
+# 4. Node.js 22 LTS (for T3 Code + Gemini CLI)
 if ! command -v node >/dev/null 2>&1; then
   echo "[*] Installing Node.js 22 LTS..."
   curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
@@ -59,15 +59,15 @@ sudo -u "${AGENT_USER}" bash -lc '
   python3 -m pip install --user --break-system-packages pyyaml requests modal || true
 '
 
-# 6. T3 Code + Claude Code (as AGENT_USER)
+# 6. T3 Code + Gemini CLI (as AGENT_USER)
 sudo -u "${AGENT_USER}" bash -lc '
   if ! command -v t3 >/dev/null 2>&1; then
     echo "[*] Installing T3 Code..."
     curl -fsSL https://t3.codes/install.sh | sh || npm install -g t3
   fi
-  if ! command -v claude >/dev/null 2>&1; then
-    echo "[*] Installing Claude Code..."
-    npm install -g @anthropic-ai/claude-code || true
+  if ! command -v gemini >/dev/null 2>&1; then
+    echo "[*] Installing Gemini CLI..."
+    npm install -g @google/gemini-cli || true
   fi
 '
 
@@ -89,7 +89,7 @@ ufw --force enable
 echo "[+] Bootstrap complete!"
 echo "Next steps:"
 echo "  1. sudo tailscale up"
-echo "  2. Log in to Claude Code (claude) and Antigravity (agy) as ${AGENT_USER}"
+echo "  2. Set GEMINI_API_KEY (or run 'gemini') and authenticate Antigravity ('agy') as ${AGENT_USER}"
 echo "  3. Build cyber toolbox & start ntfy: docker compose -f docker/docker-compose.yml up -d --build"
 echo "  4. Enable systemd services: sudo bash bootstrap/enable-services.sh"
 echo "  5. Pair phone: t3 pair --tailscale"

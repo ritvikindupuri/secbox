@@ -34,7 +34,7 @@ Autonomous cybersecurity agents routinely inspect untrusted repositories, IaC ma
 
 1. **Task Loading & Scope Verification:** Reads pending tasks up to `--max-tasks` and validates each target against `agents/scope.yaml`.
 2. **Worktree Isolation (`--worktree`):** When inside a Git repository, creates an isolated branch `agent/<task-id>` under `worktrees/<task-id>` so concurrent or overnight edits never conflict with `main`.
-3. **Headless Agent Dispatch:** Invokes either Google Antigravity (`agy -p <prompt> --output-format text`) or Claude Code (`claude -p <prompt>`), using the persona and rules in `agents/AGENTS.md`.
+3. **Headless Agent Dispatch:** Invokes either Google Antigravity (`agy -p <prompt> --output-format text`) or Google Gemini CLI (`gemini --headless -p <prompt> --model gemini-4-hydrogen`), using the persona and rules in `agents/AGENTS.md`.
 4. **Draft PR Automation (`--auto-pr`):** If changes are made in the task worktree and `gh` CLI is available, commits changes (`security(<role>): automated fix for <task-id>`), pushes the branch, and opens a draft pull request.
 5. **SARIF 2.1.0 & Summary Export:** `runner/sarif_export.py` generates `reports/latest.sarif` and `reports/summary-<timestamp>.sarif` alongside per-task Markdown reports (`reports/<task-id>.md`).
 6. **Mobile Push Notification (`ntfy`):** Posts run summaries and blocked-target warnings to `$NTFY_URL/$NTFY_TOPIC`.
@@ -54,7 +54,7 @@ Autonomous cybersecurity agents routinely inspect untrusted repositories, IaC ma
 
 ## 4. Repository File Reference
 
-- `bootstrap/install-vps.sh` — Hardens Ubuntu 24.04 (`ufw`, `fail2ban`), installs Tailscale, Docker, Node.js 22, T3 Code, Claude Code, and Incus (when `/dev/kvm` is present).
+- `bootstrap/install-vps.sh` — Hardens Ubuntu 24.04 (`ufw`, `fail2ban`), installs Tailscale, Docker, Node.js 22, T3 Code, Gemini CLI, and Incus (when `/dev/kvm` is present).
 - `bootstrap/enable-services.sh` — Installs `systemd` units (`t3code.service`, `agy-remote.service`, `cyber-overnight.service`, `cyber-overnight.timer`).
 - `bootstrap/setup-all.sh` — Single-command interactive orchestrator for fresh VPS setups.
 - `docker/Dockerfile.cyber-toolbox` — Multi-arch (`arm64` + `amd64`) non-root security toolbox image.

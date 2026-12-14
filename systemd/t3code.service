@@ -1,5 +1,5 @@
 [Unit]
-Description=T3 Code Control Plane (Claude Code + Antigravity)
+Description=T3 Code Control Plane (Gemini CLI + Antigravity)
 After=network-online.target tailscaled.service
 Wants=network-online.target
 

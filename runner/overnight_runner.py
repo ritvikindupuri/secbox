@@ -3,7 +3,7 @@
 
 Reads tasks from tasks/backlog.yaml, validates target authorization against
 agents/scope.yaml, runs each pending task headlessly via Antigravity CLI (`agy`)
-or Claude Code (`claude`), writes Markdown reports, and sends push alerts to
+or Gemini CLI (`gemini`), writes Markdown reports, and sends push alerts to
 your phone over Tailscale via ntfy.
 """
 
@@ -112,12 +112,13 @@ def notify_phone(title: str, message: str, priority: str = "default") -> None:
 
 
 def build_agent_command(agent: str, full_prompt: str) -> list[str]:
-    """Construct headless CLI invocation for agy or claude."""
+    """Construct headless CLI invocation for agy or gemini."""
     if agent == "agy":
         return ["agy", "-p", full_prompt, "--output-format", "text"]
-    if agent == "claude":
-        return ["claude", "-p", full_prompt]
-    raise ValueError(f"Unsupported agent '{agent}'. Use 'agy' or 'claude'.")
+    if agent == "gemini":
+        model = os.environ.get("GEMINI_MODEL", "gemini-4-hydrogen").strip() or "gemini-4-hydrogen"
+        return ["gemini", "--headless", "-p", full_prompt, "--model", model]
+    raise ValueError(f"Unsupported agent '{agent}'. Use 'agy' or 'gemini'.")
 
 
 def build_prompt(task: dict[str, Any]) -> str:
@@ -240,7 +241,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="Validate scope and print planned runs without executing")
     parser.add_argument("--worktree", action="store_true", help="Isolate each task in its own git worktree branch")
     parser.add_argument("--auto-pr", action="store_true", help="Commit fixes and open draft GitHub PRs via gh CLI")
-    parser.add_argument("--agent", default=None, choices=["agy", "claude"], help="Override agent CLI for all tasks")
+    parser.add_argument("--agent", default=None, choices=["agy", "gemini"], help="Override agent CLI for all tasks")
     parser.add_argument("--max-tasks", type=int, default=int(os.environ.get("MAX_TASKS_PER_RUN", "5")))
     args = parser.parse_args(argv)
 

@@ -30,7 +30,7 @@ The following automated checks passed cleanly (`exit code 0`) on the current cod
   * `.github/workflows/cyber-audit.yml` (`yaml.safe_load`) — **Passed**
 * **Sandbox Capability Discovery (`python sandboxes/sandbox_ctl.py capabilities`):**
   * Correctly reported host architecture (`AMD64`), virtualization state (`has_kvm: false`), available backends (`docker: true`), and recommended default (`docker`).
-* **End-to-End Runner & SARIF 2.1.0 Dry Run (`python runner/overnight_runner.py --dry-run --worktree --agent claude`):**
+* **End-to-End Runner & SARIF 2.1.0 Dry Run (`python runner/overnight_runner.py --dry-run --worktree --agent gemini`):**
   * Validated all 4 tasks in `tasks/backlog.example.yaml` (`cloud-sec-terraform-audit`, `container-sec-k8s-audit`, `ai-sec-mcp-audit`, `blue-team-falco-rules`) against `agents/scope.example.yaml`.
   * Generated valid SARIF 2.1.0 JSON (`$schema: https://json.schemastore.org/sarif-2.1.0.json`, `version: 2.1.0`) at `reports/latest.sarif`.
 

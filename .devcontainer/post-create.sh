@@ -4,9 +4,9 @@ set -euo pipefail
 echo "[*] Installing Python dependencies..."
 python3 -m pip install --user pyyaml requests modal || true
 
-echo "[*] Installing T3 Code and Claude Code..."
+echo "[*] Installing T3 Code and Gemini CLI..."
 curl -fsSL https://t3.codes/install.sh | sh || npm install -g t3 || true
-npm install -g @anthropic-ai/claude-code || true
+npm install -g @google/gemini-cli || true
 
 echo "[*] Initializing local config files if missing..."
 [[ -f .env ]] || cp .env.example .env

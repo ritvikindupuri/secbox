@@ -22,7 +22,7 @@
 
 **AegisOps** (`ritvikindupuri/aegis-ops`) is an open-source, autonomous cybersecurity operations and remediation platform built to run **while you sleep** — both as a personal 24/7 cyber lab and as a company-ready DevSecOps automation pipeline.
 
-Instead of dumping raw scanner noise, AegisOps pairs frontier coding and security agents (**Claude Code** and **Google Antigravity**) with isolated execution sandboxes (**Docker**, **Incus KVM MicroVMs**, and **Modal** on-demand burst compute), strict target-scope gating, isolated Git worktree remediation, **SARIF 2.1.0** reporting, draft pull requests, and instant mobile control — deployable across **GitHub Actions + Codespaces**, **WSL2 / local Linux**, or **Oracle Cloud Always Free**.
+Instead of dumping raw scanner noise, AegisOps pairs frontier Google AI agents (**Gemini CLI** via free Google AI Studio API keys and **Google Antigravity**) with isolated execution sandboxes (**Docker**, **Incus KVM MicroVMs**, and **Modal** on-demand burst compute), strict target-scope gating, isolated Git worktree remediation, **SARIF 2.1.0** reporting, draft pull requests, and instant mobile control — deployable across **GitHub Actions + Codespaces**, **WSL2 / local Linux**, or **Oracle Cloud Always Free**.
 
 > Looking for deep architectural internals or verification outputs? Read the [Technical Documentation](docs/TECHNICAL_DOCUMENTATION.md) and the [Verification & Benchmark Results](docs/RESULTS.md).
 
@@ -62,7 +62,7 @@ Instead of dumping raw scanner noise, AegisOps pairs frontier coding and securit
 2. **Target Ingestion:** Authorized repositories, cloud IaC manifests, and the built-in **Benchmark Lab** enter the policy and task store.
 3. **Control Plane Routing:** Incoming triggers flow into **T3 Code** and the **Autonomous Runner**, initializing isolated Git worktrees per task.
 4. **Scope Gate Verification:** Every target IP, CIDR, domain, or repo path is validated against `agents/scope.yaml` before any scan or agent execution is allowed.
-5. **Agent & Persona Dispatch:** The orchestrator dispatches **Claude Code** or **Antigravity** paired with the right specialist persona (`cloud-sec`, `container-sec`, `ai-sec`, `red-team`, `blue-team`, `purple-team`).
+5. **Agent & Persona Dispatch:** The orchestrator dispatches **Gemini CLI** or **Antigravity** paired with the right specialist persona (`cloud-sec`, `container-sec`, `ai-sec`, `red-team`, `blue-team`, `purple-team`).
 6. **Isolated Execution & Burst:** Security tools execute inside hardened **Docker** containers, **KVM MicroVMs** (Incus/Boat), or zero-idle **Modal** GPU burst compute.
 7. **SARIF, Reports & Draft PRs:** Verified findings and remediations export to **SARIF 2.1.0**, Markdown audit summaries, and isolated **Draft Fix Pull Requests**.
 8. **Mobile Notification Loop:** **ntfy** and GitHub push completion reports and any blocked-scope warnings directly back to the operator's phone.
@@ -75,7 +75,7 @@ For full isolation guarantees, filesystem layout, and protocol details, see [doc
 
 | Layer | Technologies & Components |
 | :--- | :--- |
-| **Control Plane & Agents** | T3 Code (`pingdotgg/t3code`), Claude Code (`@anthropic-ai/claude-code`), Google Antigravity CLI (`agy`) |
+| **Control Plane & Agents** | T3 Code (`pingdotgg/t3code`), Google Gemini CLI (`@google/gemini-cli`, `gemini-4-hydrogen`), Google Antigravity CLI (`agy`) |
 | **Sandboxing & Virtualization** | Docker (non-root, `--cap-drop=ALL`), Incus (KVM MicroVMs & system containers), Boat / E2B compatible pattern, Modal (on-demand T4 GPU / x86_64 burst) |
 | **Cloud & CI/CD** | GitHub Actions, GitHub Codespaces (`.devcontainer`), Oracle Cloud Always Free (`VM.Standard.A1.Flex`), Ubuntu 24.04 / WSL2 |
 | **Zero-Trust Access & Chat** | ChatGPT Custom GPT (`CyberOps Dot`), Tailscale (`tailscale serve` + MagicDNS), Cloudflare Tunnel, UFW + Fail2ban, `ntfy` |
@@ -100,11 +100,14 @@ Choose the deployment path that fits your workflow (all options work on free tie
    git remote set-url origin https://github.com/<YOUR_USERNAME>/aegis-ops.git
    git push -u origin main
    ```
-3. **Configure optional GitHub Secrets** (for live AI auto-PRs and phone alerts):
+3. **Generate a free Gemini API Key (Google AI Studio — no credit card required):**
+   * Visit **[aistudio.google.com/apikey](https://aistudio.google.com/apikey)** and sign in with your Google account.
+   * Click **Create API key** (creates a free-tier project key for `gemini-4-hydrogen` / `gemini-3.8-flash` at zero cost) and copy the `AIza...` key.
+4. **Add GitHub Repository Secrets** (for live AI auto-PRs and phone alerts):
    * Go to **Settings** → **Secrets and variables** → **Actions** → **New repository secret**:
-     * `ANTHROPIC_API_KEY`: Your Anthropic API key (enables autonomous Claude Code fix PRs).
+     * `GEMINI_API_KEY`: Paste your Google AI Studio `AIza...` key (runs `gemini-4-hydrogen` by default; optionally set a repository variable `GEMINI_MODEL` to override, e.g. `gemini-3.8-flash`).
      * `NTFY_TOPIC`: Any unique private topic name (e.g., `aegis-alerts-9482`) for phone push notifications.
-4. **Done!** `.github/workflows/cyber-audit.yml` runs nightly at `01:30 UTC` and can be triggered manually anytime.
+5. **Done!** `.github/workflows/cyber-audit.yml` runs nightly at `01:30 UTC` and can be triggered manually anytime.
 
 ---
 
@@ -117,10 +120,10 @@ Choose the deployment path that fits your workflow (all options work on free tie
    cd /opt/aegis-ops
    sudo bash bootstrap/setup-all.sh
    ```
-   *(Installs Tailscale, Docker, Node.js 22, T3 Code, Claude Code, configures `ufw`, initializes `.env`, `agents/scope.yaml`, and `tasks/backlog.yaml`, builds `cyber-toolbox:latest`, starts `ntfy`, enables `systemd` services, and generates your Tailscale QR pairing link.)*
-3. **Authenticate Antigravity / Claude Code (one time):**
+   *(Installs Tailscale, Docker, Node.js 22, T3 Code, Gemini CLI, configures `ufw`, initializes `.env`, `agents/scope.yaml`, and `tasks/backlog.yaml`, builds `cyber-toolbox:latest`, starts `ntfy`, enables `systemd` services, and generates your Tailscale QR pairing link.)*
+3. **Configure Gemini CLI & Antigravity (one time):**
    ```bash
-   claude
+   export GEMINI_API_KEY="AIza..."   # Or add to .env from https://aistudio.google.com/apikey
    agy
    ```
 4. **Verify your local setup:**
@@ -178,7 +181,7 @@ Reply with "CyberOps Dot online" and list the quick commands I can send you.
 1. Open `https://github.com/<YOUR_USERNAME>/aegis-ops` in a browser or the **GitHub Mobile** app.
 2. Tap/click the **Actions** tab → **Nightly Cyber Agent Audit**.
 3. Click **Run workflow** (leave branch set to `main`):
-   * Leave `dry_run` unchecked to run the full sandbox baseline (`checkov`, `trivy`, `bandit`) + Claude agent fixes (when `ANTHROPIC_API_KEY` is set).
+   * Leave `dry_run` unchecked to run the full sandbox baseline (`checkov`, `trivy`, `bandit`) + Gemini agent fixes (when `GEMINI_API_KEY` is set).
    * Optionally set `role` (e.g., `container-sec`) and `task_prompt` for an ad-hoc targeted scan.
 4. Click the green **Run workflow** button, refresh after ~5 seconds, and open the run to watch live logs.
 5. Scroll to **Artifacts** → download **`cyber-audit-reports`** (contains Markdown reports, baseline outputs, and `latest.sarif`).
@@ -198,7 +201,7 @@ Open **`CyberOps Dot`** in ChatGPT on iOS/Android and text or voice-dictate any 
 ### 3. Interactive Cloud Sessions From Your Phone (GitHub Codespaces)
 1. Open `https://github.com/<YOUR_USERNAME>/aegis-ops` on your phone/laptop browser.
 2. Tap **`<> Code`** → **Codespaces** → **Create codespace on main**.
-3. Wait for `.devcontainer/devcontainer.json` to finish provisioning Docker-in-Docker, Node.js, Python, Tailscale, T3 Code, and Claude Code.
+3. Wait for `.devcontainer/devcontainer.json` to finish provisioning Docker-in-Docker, Node.js, Python, Tailscale, T3 Code, and Gemini CLI.
 4. In the Codespace terminal, launch T3 Code over Tailscale:
    ```bash
    docker build -t cyber-toolbox:latest -f docker/Dockerfile.cyber-toolbox docker
@@ -214,7 +217,7 @@ Open **`CyberOps Dot`** in ChatGPT on iOS/Android and text or voice-dictate any 
 2. On your host, run `t3 pair --tailscale` (or let `t3code.service` run permanently via `systemd`).
 3. Open `https://<hostname>.<tailnet>.ts.net` on your phone browser or scan the `t3code://pair` QR code in the T3 Code app.
 4. From T3 Code you can:
-   * Run **Claude Code** and **Antigravity (`agy`)** side-by-side in separate Git worktrees.
+   * Run **Gemini CLI** and **Antigravity (`agy`)** side-by-side in separate Git worktrees.
    * Monitor live terminal output, review code diffs, and approve/abort steps remotely.
 
 ---
@@ -233,10 +236,10 @@ Open **`CyberOps Dot`** in ChatGPT on iOS/Android and text or voice-dictate any 
 
 ---
 
-### 6. Headless Claude Code CLI (`claude -p`)
-Run standalone non-interactive audits directly from the terminal or inside scripts:
+### 6. Headless Gemini CLI (`gemini --headless -p`)
+Run standalone non-interactive audits directly using your free Google AI Studio key (`gemini-4-hydrogen`):
 ```bash
-claude -p "Read agents/AGENTS.md, inspect labs/vulnerable-stack/ai-mcp/mock_mcp_server.py, and write a patch removing command injection and hardcoded secrets."
+GEMINI_API_KEY="AIza..." gemini --headless -p "Read agents/AGENTS.md, inspect labs/vulnerable-stack/ai-mcp/mock_mcp_server.py, and write a patch removing command injection and hardcoded secrets." --model gemini-4-hydrogen
 ```
 
 ---
@@ -264,8 +267,8 @@ For permanent access, bind T3 Code or `ntfy` to a named **Cloudflare Tunnel** pr
    # Dry-run scope validation + SARIF test without invoking LLMs
    python3 runner/overnight_runner.py --dry-run --worktree
 
-   # Execute up to 3 tasks in isolated git worktrees using Claude Code and open draft PRs
-   python3 runner/overnight_runner.py --agent claude --worktree --auto-pr --max-tasks 3
+   # Execute up to 3 tasks in isolated git worktrees using Gemini CLI and open draft PRs
+   python3 runner/overnight_runner.py --agent gemini --worktree --auto-pr --max-tasks 3
 
    # Execute using Antigravity CLI
    python3 runner/overnight_runner.py --agent agy --worktree
