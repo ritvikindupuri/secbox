@@ -16,7 +16,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl wget git jq ripgrep unzip gnupg \
-    nmap dnsutils whois netcat-openbsd iputils-ping \
+    nmap dnsutils whois netcat-openbsd iputils-ping libcap2-bin \
     yara radare2 binutils file strace ltrace \
     python3 python3-pip python3-venv \
     && rm -rf /var/lib/apt/lists/*
