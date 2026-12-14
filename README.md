@@ -226,7 +226,7 @@ Because your setup message already pins the `ritvikindupuri/secbox` repository a
 * **No extra context is needed** to check run status, list open pull requests, or audit files already inside `secbox` (such as `labs/vulnerable-stack/`).
 * **You must name the exact target** whenever you want to audit something external, such as:
   * **Another GitHub repo:** include the repo URL or `<owner>/<repo>` (and make sure it is listed in `agents/scope.yaml`).
-  * **A specific container image:** include the image name and tag (for example, `nginx:1.25` or `ghcr.io/org/app:latest`). Note that SecBox in GitHub Actions cannot see containers running privately on your laptop.
+  * **A container or image:** include a public registry image and tag (for example, `nginx:1.25` or `ghcr.io/org/app:latest`), or point to a `Dockerfile` inside a GitHub repository so the runner can build it. SecBox in GitHub Actions cannot reach containers running strictly locally on your laptop unless you push the image or its `Dockerfile` to GitHub.
   * **An authorized network or domain:** include the exact domain or CIDR (and add it to `agents/scope.yaml`, otherwise the Scope Gate will block the run).
   * **A specific folder or file:** name the exact path inside the repo (for example, `infra/terraform/` or `Dockerfile`).
 
@@ -268,8 +268,8 @@ Replace the `<PLACEHOLDER>` values with your target path, image, or repository (
 * **Blue Team (`blue-team`):**
   > *"Ask `blue-team` to draft least-privilege Falco detection rules for `<CONTAINER_OR_SERVICE_NAME>` (for example, `cyber-toolbox`) in namespace `<K8S_NAMESPACE>` to alert on unexpected interactive shells or `/var/run/docker.sock` access."*
 
-* **Purple Team (`purple-team`, runs inside the runner's local Docker daemon using `cyber-toolbox:latest` built by the workflow or any public registry image, not a private container on your laptop):**
-  > *"Run a `purple-team` verification inside an offline `--network none` Docker container on the runner using `<IMAGE_NAME_OR_PUBLIC_TAG>` (default: `cyber-toolbox:latest`, or a public image such as `ubuntu:24.04`) to confirm non-root execution (`id`) and dropped Linux capabilities (`capsh --print`)."*
+* **Purple Team (`purple-team`, runs inside the runner's local Docker daemon using `cyber-toolbox:latest` built by the workflow, a `Dockerfile` in a repo, or any public registry image, not a container running only on your laptop):**
+  > *"Run a `purple-team` verification inside an offline `--network none` Docker container on the runner using `<IMAGE_TAG_OR_DOCKERFILE_PATH>` (default: `cyber-toolbox:latest`, a public image such as `ubuntu:24.04`, or built from `<OWNER/REPO:Dockerfile>`) to confirm non-root execution (`id`) and dropped Linux capabilities (`capsh --print`)."*
 
 ---
 
