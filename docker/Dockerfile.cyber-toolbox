@@ -1,5 +1,5 @@
 # Multi-arch (ARM64 + AMD64) Hardened Cyber Toolbox for Red/Blue/Purple/Cloud/Container/AI Sec
-FROM golang:1.23-bookworm AS go-tools
+FROM golang:bookworm AS go-tools
 
 RUN go install -v github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest && \
     go install -v github.com/projectdiscovery/httpx/cmd/httpx@latest && \

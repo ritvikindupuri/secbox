@@ -1,117 +1,263 @@
-# Cyber Agent Infra ($0/mo Autonomous Stack)
+<p align="center">
+  <img src="docs/assets/logo.png" alt="Cyber Agent Infra Icon" width="110" />
+</p>
 
-A **$0/month** autonomous cybersecurity & coding agent infrastructure built for **Red Team, Blue Team, Purple Team, Cloud Security, Container Security, and AI Security** — accessible securely from your phone over **Tailscale**, orchestrated by **T3 Code** (`pingdotgg/t3code`), **Claude Code**, and **Google Antigravity (`agy`)**, with an autonomous **overnight task runner** ("while you sleep").
+<h1 align="center">Cyber Agent Infra</h1>
 
----
+<p align="center">
+  <strong>Autonomous Cloud, Container &amp; AI Security Agent Infrastructure — \$0/mo Ready, Sandbox-Isolated, and Controllable From Your Phone</strong>
+</p>
 
-## Architecture
-
-```text
-  [ Your Phone: Tailscale + T3 Code App / Browser + ntfy ]
-                             │
-              (Encrypted Tailscale Mesh / HTTPS)
-                             ▼
-  [ $0 Control Plane: OCI Always-Free ARM64 VPS OR Home Linux PC ]
-    ├── T3 Code (systemd) ─── Unified web/mobile UI + parallel git worktrees
-    │     ├── Claude Code
-    │     └── Antigravity CLI (`agy`)
-    ├── Overnight Runner ──── Scope-checked task queue (`agy -p` / `claude -p`)
-    ├── ntfy (Docker) ─────── Private push alerts to your phone
-    └── Sandbox Controller (`sandboxes/sandbox_ctl.py`)
-          ├── Hardened Docker Cyber Toolbox (Red/Blue/Cloud/Container/AI Sec)
-          ├── Incus MicroVMs/Containers (auto-enabled if host has /dev/kvm)
-          └── Modal Free Tier ($30/mo free credit) for x86_64 VMs & GPU burst
-```
+<p align="center">
+  <a href="docs/TECHNICAL_DOCUMENTATION.md">Technical Documentation</a> &bull;
+  <a href="docs/RESULTS.md">Benchmark &amp; Verification Results</a> &bull;
+  <a href="agents/AGENTS.md">Agent Personas</a> &bull;
+  <a href="LICENSE">MIT License</a>
+</p>
 
 ---
 
-## Zero-Dollar ($0/mo) Stack Picks
+## Overview
 
-| Layer | $0 Option A (Cloud — Zero Hardware) | $0 Option B (Home Linux / Spare PC) |
-| :--- | :--- | :--- |
-| **Compute Host** | **Oracle Cloud Always Free** (`VM.Standard.A1.Flex`, up to 4 ARM64 OCPUs / 24 GB RAM) | Any spare laptop/desktop/minipc running Ubuntu 24.04 |
-| **VPN / Phone Access** | **Tailscale Personal Free** (MagicDNS + `tailscale serve` HTTPS, 0 public ports) | Same |
-| **Agent Control Plane** | **T3 Code** + **Claude Code** + **Antigravity (`agy`)** using existing accounts | Same |
-| **Sandboxes / VMs** | Hardened non-root **Docker** (`linux/arm64`) + **Modal** (\$30/mo free credit for x86/Firecracker-like sandboxes) | **Incus** (KVM VMs + system containers) + **Docker** |
-| **GPU (Only When Needed)** | **Modal** (\$30/mo free credit) / **Kaggle** (30h/wk T4x2) / **Colab** | Local GPU or Modal free tier |
-| **Phone Alerts** | Self-hosted **ntfy** over Tailscale | Same |
+**Cyber Agent Infra** is an open-source, autonomous cybersecurity operations and remediation platform built to run **while you sleep** — both as a personal 24/7 security lab and as a company-ready DevSecOps automation pipeline.
 
-> **Why not raw Firecracker on OCI Always Free?** Oracle's Always Free Ampere A1 (ARM64) instances do not support nested KVM (`/dev/kvm`), so raw Firecracker cannot run inside them. This repo automatically adapts: it uses hardened capability-dropped Docker containers on OCI ARM64 and offloads x86_64/GPU workloads to Modal's free tier, **or** enables native KVM/Incus VMs if you run it on a home Linux box with `/dev/kvm`.
+Instead of dumping raw scanner noise, Cyber Agent Infra pairs frontier coding and security agents (**Claude Code** and **Google Antigravity**) with isolated execution sandboxes (**Docker**, **Incus KVM MicroVMs**, and **Modal** on-demand burst compute), strict target-scope gating, isolated Git worktree remediation, **SARIF 2.1.0** reporting, draft pull requests, and instant mobile notifications — all deployable at **\$0/month** across **GitHub Actions + Codespaces**, **WSL2 / local Linux**, or **Oracle Cloud Always Free**.
+
+> Looking for deep architectural internals or verification outputs? Read the [Technical Documentation](docs/TECHNICAL_DOCUMENTATION.md) and the [Verification & Benchmark Results](docs/RESULTS.md).
 
 ---
 
-## Quick Start
+## Key Features
 
-### 1. Provision Your $0 Host
-- **Cloud ($0):** Create an **Oracle Cloud Always Free** Ubuntu 24.04 ARM64 instance (`VM.Standard.A1.Flex`, 4 OCPU / 24 GB RAM), or
-- **Home ($0):** Install Ubuntu 24.04 Server on any spare machine.
+* **Six Specialist Cyber Personas (`agents/AGENTS.md`):**
+  * **Cloud Security (`cloud-sec`):** Audits Terraform/IaC and IAM policies for least-privilege violations and public exposure.
+  * **Container Security (`container-sec`):** Audits Dockerfiles and Kubernetes manifests for privileged containers, root users, and host socket mounts.
+  * **AI / Agentic Security (`ai-sec`):** Audits MCP servers and LLM tool wrappers for command injection, path traversal, secret exposure, and indirect prompt injection.
+  * **Red Team (`red-team`):** Performs authorized attack-surface discovery and minimal PoC validation.
+  * **Blue Team (`blue-team`):** Generates high-signal Falco, Sigma, and YARA detection rules and incident containment policies.
+  * **Purple Team (`purple-team`):** Runs safe atomic simulations inside offline sandboxes to verify detection telemetry.
+* **Three-Tier Sandbox Isolation (`sandboxes/sandbox_ctl.py`):**
+  * Executes all tools inside non-root, capability-dropped (`--cap-drop=ALL`), resource-capped containers or KVM MicroVMs with zero host Docker socket exposure and optional `--network none` offline mode.
+* **Strict Target Allowlist Gate (`agents/scope.yaml`):**
+  * Blocks any task targeting an IP, CIDR, domain, or repository not explicitly listed in `scope.yaml` before any agent executes, sending a high-priority mobile alert.
+* **Overnight Autonomous Loop (`runner/overnight_runner.py`):**
+  * Checks out isolated Git worktree branches (`agent/<task-id>`), dispatches headless agent audits, commits verified fixes, opens draft GitHub PRs (`--auto-pr`), and exports **SARIF 2.1.0** reports (`reports/latest.sarif`).
+* **Zero-Exposure Phone Access & Alerts:**
+  * Control live sessions from your phone via **GitHub Mobile**, **GitHub Codespaces**, **T3 Code** over **Tailscale**, or **Cloudflare Tunnel**, with instant push summaries via **ntfy**.
+* **Built-In Vulnerable Benchmark Lab (`labs/vulnerable-stack/`):**
+  * Pre-loaded with intentionally flawed Cloud, Container, and AI/MCP targets to benchmark scanner coverage and agent remediation quality safely. See [Benchmark Results](docs/RESULTS.md).
 
-### 2. Run the Bootstrap Script
-Clone or copy this directory to `/opt/cyber-agent-infra` on the server, then run:
-```bash
-sudo bash bootstrap/install-vps.sh
-```
-This installs and hardens:
-- **UFW Firewall** (blocks all public inbound traffic except what Tailscale handles; optional SSH fallback)
-- **Tailscale** + **Docker** + **Node.js** + **Python (`uv`)**
-- **T3 Code** (`t3`), **Claude Code**, and checks **Antigravity (`agy`)**
-- **Incus** (automatically installed if `/dev/kvm` is present)
+---
 
-### 3. Pair Tailscale & Your Phone
-```bash
-# Authenticate Tailscale
-sudo tailscale up
+## System Architecture
 
-# Start persistent services (T3 Code, ntfy, overnight timer)
-sudo bash bootstrap/enable-services.sh
+<p align="center">
+  <img src="docs/assets/architecture.png" alt="Cyber Agent Infra — Autonomous Security Operations Architecture" width="100%" />
+</p>
 
-# Pair T3 Code over Tailscale HTTPS (scan the QR code on your phone!)
-t3 pair --tailscale
-```
-Install the **Tailscale** and **ntfy** apps on your phone:
-- Open `https://<your-host>.<your-tailnet>.ts.net` (or the T3 Code app) to approve diffs, watch terminals, and steer Claude Code / Antigravity from bed.
-- Subscribe to your private `ntfy` server (`https://<your-host>.<your-tailnet>.ts.net:8443` or Tailscale IP port `8090`) for morning reports and approval alerts.
+### Step-by-Step Architecture Flow
 
-### 4. Configure Scope & Queue Overnight Tasks
-1. Copy `agents/scope.example.yaml` to `agents/scope.yaml` and list **only** your authorized targets, labs, repos, and cloud accounts.
-2. Copy `tasks/backlog.example.yaml` to `tasks/backlog.yaml` with the tasks you want run while you sleep.
-3. Test a dry run:
+1. **Operator & Automated Triggers:** You trigger an audit or review diffs from your phone/laptop (or let **GitHub Actions** / a nightly timer fire automatically at `01:30 UTC`).
+2. **Zero-Trust Access Layer:** When connecting to a private host or Codespace, **Tailscale Mesh** (or an optional **Cloudflare Tunnel**) routes encrypted HTTPS traffic straight to the control plane without exposing public ports.
+3. **Control Plane, Scope Gate & Agent Dispatch:** **T3 Code** manages agent workspaces and Git worktrees, the **Scope Gate** verifies the target against `scope.yaml`, and **Claude Code** / **Antigravity** select the matching cyber persona (`cloud-sec`, `container-sec`, `ai-sec`, `red-team`, `blue-team`, `purple-team`) and dispatch tool calls to **Isolated Execution Sandboxes** (hardened **Docker Cyber Toolbox**, **KVM MicroVMs** via Incus/Boat/E2B, or the **Benchmark Lab**).
+4. **Zero-Idle Burst Compute (Optional):** Heavy workloads or GPU-accelerated tasks burst on demand to **Modal** (free starter credits) from the **OCI Always Free / WSL2 Host**, incurring zero idle cost.
+5. **Artifacts, PRs & SARIF Export:** Results flow out of the sandboxes into structured Markdown reports, **SARIF 2.1.0** findings (ingested by GitHub Security), isolated **Draft Fix PRs**, and **ntfy** notifications.
+6. **Mobile Notification Loop:** **ntfy** pushes completion summaries and any scope-blocked warnings straight to your phone so you wake up ready to review and merge fixes.
+
+For full isolation guarantees, filesystem layout, and protocol details, see [docs/TECHNICAL_DOCUMENTATION.md](docs/TECHNICAL_DOCUMENTATION.md).
+
+---
+
+## Tech Stack
+
+| Layer | Technologies & Components |
+| :--- | :--- |
+| **Control Plane & Agents** | T3 Code (`pingdotgg/t3code`), Claude Code (`@anthropic-ai/claude-code`), Google Antigravity CLI (`agy`) |
+| **Sandboxing & Virtualization** | Docker (non-root, `--cap-drop=ALL`), Incus (KVM MicroVMs & system containers), Boat / E2B compatible pattern, Modal (on-demand T4 GPU / x86_64 burst) |
+| **Cloud & CI/CD** | GitHub Actions, GitHub Codespaces (`.devcontainer`), Oracle Cloud Always Free (`VM.Standard.A1.Flex`), Ubuntu 24.04 / WSL2 |
+| **Zero-Trust Networking & Alerts** | Tailscale (`tailscale serve` + MagicDNS), Cloudflare Tunnel (optional), UFW + Fail2ban, self-hosted / public `ntfy` |
+| **Security & Auditing Toolkit** | Trivy, Checkov, Semgrep, Bandit, Gitleaks, Nuclei, httpx, Subfinder, ffuf, Nmap, YARA, Radare2, Scapy |
+| **Reporting & Standards** | SARIF 2.1.0, Git Worktrees, GitHub Draft Pull Requests (`gh`), Markdown Audit Summaries |
+
+---
+
+## Setup Instructions
+
+Choose the **\$0** deployment path that fits your setup:
+
+### Option A — 100% Free Cloud (GitHub Actions + Codespaces, No Credit Card)
+
+1. **Fork or clone the repository:**
    ```bash
-   python3 runner/overnight_runner.py --dry-run
+   git clone https://github.com/ritvikindupuri/cyber-agent-infra.git
+   cd cyber-agent-infra
    ```
-4. Enable the nightly timer (`systemd/cyber-overnight.timer`).
+2. **Push to your GitHub account** (if forked via GitHub UI, skip this step):
+   ```bash
+   git remote set-url origin https://github.com/<YOUR_USERNAME>/cyber-agent-infra.git
+   git push -u origin main
+   ```
+3. **Configure optional GitHub Secrets** (to enable live AI auto-PRs and phone alerts):
+   * Open your repo → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**:
+     * `ANTHROPIC_API_KEY`: Your Anthropic API key (enables autonomous Claude Code fix PRs).
+     * `NTFY_TOPIC`: Any unique private topic name (e.g., `my-cyber-alerts-9482`) for phone push notifications.
+4. **Done!** The nightly workflow (`.github/workflows/cyber-audit.yml`) runs automatically every night at `01:30 UTC` and can be triggered manually anytime.
 
 ---
 
-## Option C: 100% Free Cloud (GitHub Actions + Codespaces — No Credit Card)
+### Option B — Always-Free Cloud VPS (Oracle Cloud) or Local Linux / WSL2
 
-If you want this running in the cloud with **zero credit card**:
-1. Push this folder to a GitHub repository.
-2. **Nightly Cloud Audits (`.github/workflows/cyber-audit.yml`):**
-   - Runs automatically every night at `01:30 UTC` on GitHub's cloud Ubuntu runners (**2,000 min/month free** on private repos, unlimited on public repos).
-   - Runs deterministic `checkov`, `trivy`, and `bandit` baselines inside `cyber-toolbox`, generates `reports/latest.sarif`, and uploads artifacts.
-   - Add `ANTHROPIC_API_KEY` (and optionally `NTFY_TOPIC`) in **Repo Settings → Secrets and variables → Actions** to unlock autonomous `claude` fix PRs (`--auto-pr`) and phone alerts.
-3. **Phone / Live Interactive Sessions (`.devcontainer/devcontainer.json`):**
-   - Open the repo in **GitHub Codespaces** (120 core-hours/month free) from your browser/phone—Docker, Node 22, Python 3.12, Tailscale, T3 Code, and Claude Code are pre-configured.
+1. **Provision Ubuntu 24.04** (Oracle Cloud Always Free `VM.Standard.A1.Flex`, a spare Linux PC, or Ubuntu 24.04 on Windows WSL2).
+2. **Clone into `/opt/cyber-agent-infra` and run the one-shot installer:**
+   ```bash
+   sudo git clone https://github.com/ritvikindupuri/cyber-agent-infra.git /opt/cyber-agent-infra
+   cd /opt/cyber-agent-infra
+   sudo bash bootstrap/setup-all.sh
+   ```
+   *(This installs Tailscale, Docker, Node.js 22, T3 Code, Claude Code, configures `ufw`, copies `.env.example` → `.env`, `agents/scope.example.yaml` → `agents/scope.yaml`, `tasks/backlog.example.yaml` → `tasks/backlog.yaml`, builds `cyber-toolbox:latest`, starts `ntfy`, enables `systemd` services, and generates your Tailscale QR pairing link.)*
+3. **Authenticate Antigravity / Claude Code (one time):**
+   ```bash
+   claude
+   agy
+   ```
+4. **Verify your installation locally:**
+   ```bash
+   python3 sandboxes/sandbox_ctl.py capabilities
+   python3 runner/overnight_runner.py --dry-run --worktree
+   ```
+
+*(Optional)* To enable `$0`-idle GPU / x86_64 burst via Modal:
+```bash
+modal token new
+python3 sandboxes/sandbox_ctl.py run-once --backend modal --gpu T4 --cmd "nvidia-smi"
+```
 
 ---
 
-## Directory Layout
+## Usage Guide (Click-by-Click Walkthrough)
 
-- `bootstrap/` — VPS hardening, one-shot `setup-all.sh`, and service setup scripts
-- `systemd/` — Persistent services for T3 Code, Antigravity Remote Control, and the overnight task loop
-- `docker/` — Hardened multi-arch cyber toolbox (`Dockerfile.cyber-toolbox`) + `ntfy` Compose stack
-- `sandboxes/` — Unified sandbox controller (`sandbox_ctl.py`) supporting Docker, Incus (KVM), and Modal (\$30/mo free tier)
-- `agents/` — Multi-agent cyber personas (Red, Blue, Purple, Cloud/Container Sec, AI Sec) + strict `scope.yaml` guardrails
-- `runner/` — Autonomous overnight task runner (`overnight_runner.py`) with `--worktree` git branch isolation, optional `--auto-pr` draft PRs, `reports/latest.sarif` SARIF 2.1.0 export, and `ntfy` push alerts
-- `labs/vulnerable-stack/` — Intentional Cloud, Container, and AI/MCP security benchmark targets
-- `tasks/` — Task queue backlog templates
+### 1. Triggering & Inspecting a Cloud Audit in GitHub Actions
+
+1. Open `https://github.com/<YOUR_USERNAME>/cyber-agent-infra` in your desktop browser or the **GitHub Mobile** app.
+2. Click the **Actions** tab in the top navigation bar.
+3. In the left sidebar, click **Nightly Cyber Agent Audit**.
+4. Click the **Run workflow** dropdown button on the right.
+5. Leave **Use workflow from** set to `main`:
+   * Leave **Validate scope and pipeline without invoking LLM agents** unchecked for a full scan (or check it for a fast dry-run).
+6. Click the green **Run workflow** button.
+7. Wait ~5 seconds and refresh the page, then click the newest **Nightly Cyber Agent Audit** run to watch live job steps (`Build hardened cyber-toolbox container`, `Run deterministic sandbox baseline`, `Run autonomous cyber agent runner`).
+8. Once completed, scroll down to the **Artifacts** section at the bottom of the run summary and click **`cyber-audit-reports`** to download all Markdown reports, baseline tool outputs, and `latest.sarif`.
+9. *(On public repos or GHAS-enabled repos)* Click the **Security** tab → **Code scanning** to inspect findings imported directly from `latest.sarif`.
+10. If `ANTHROPIC_API_KEY` is configured and fixes were generated, click the **Pull requests** tab to review diffs and merge draft PRs from your phone.
 
 ---
 
-## Security Guardrails
+### 2. Opening an Interactive Cloud Session From Your Phone (GitHub Codespaces)
 
-1. **Authorized Scope Only:** `overnight_runner.py` enforces `agents/scope.yaml` before dispatching any pentesting or active scanning task.
-2. **No Host Docker Socket in Sandboxes:** Agents never mount `/var/run/docker.sock` inside untrusted target sandboxes.
-3. **Zero Host Secrets in Containers:** API keys stay on the control plane, never baked into target/malware analysis containers.
-4. **Tailscale-Only Exposure:** T3 Code and `ntfy` bind behind Tailscale rather than the public internet.
+1. Open your repository on GitHub in your mobile browser.
+2. Tap the green **`<> Code`** button.
+3. Switch to the **Codespaces** tab.
+4. Tap **Create codespace on main**.
+5. Wait for the devcontainer (`.devcontainer/devcontainer.json`) to finish building (it automatically installs Docker-in-Docker, Tailscale, T3 Code, and Claude Code).
+6. In the integrated terminal inside Codespaces, run:
+   ```bash
+   docker build -t cyber-toolbox:latest -f docker/Dockerfile.cyber-toolbox docker
+   sudo tailscale up
+   t3 up --lan
+   t3 pair --tailscale
+   ```
+7. Scan or tap the generated pairing link to steer agents from the T3 Code interface.
+
+---
+
+### 3. Pairing & Using T3 Code Over Tailscale (VPS / WSL2)
+
+1. Install the **Tailscale** app on your phone (iOS / Android) and sign in with the same account used on your host.
+2. On your host, run `t3 pair --tailscale`.
+3. Open the printed `https://<hostname>.<tailnet>.ts.net` link on your phone browser or scan the `t3code://pair` QR code in the T3 Code app.
+4. From the T3 Code UI on your phone, you can:
+   * Switch between **Claude Code** and **Antigravity (`agy`)** threads.
+   * Assign parallel tasks across isolated Git worktrees without file conflicts.
+   * Inspect terminal logs, approve diffs, or stop running commands remotely.
+
+---
+
+### 4. Defining Authorized Scope & Queueing Overnight Tasks
+
+1. Edit `agents/scope.yaml` so **only** your authorized infrastructure is permitted:
+   ```yaml
+   authorized:
+     cidrs:
+       - "127.0.0.1/32"
+       - "10.0.0.0/8"
+     domains:
+       - "localhost"
+       - "*.internal.lab"
+     repos:
+       - "/opt/cyber-agent-infra"
+   ```
+2. Add tasks to `tasks/backlog.yaml`:
+   ```yaml
+   tasks:
+     - id: my-cloud-audit
+       role: cloud-sec
+       agent: claude
+       status: pending
+       target: "/opt/cyber-agent-infra"
+       prompt: >
+         Audit terraform/ manifests using Checkov inside sandbox_ctl.py and fix
+         over-permissive IAM policies.
+   ```
+3. Run a safety check or execute immediately:
+   ```bash
+   python3 runner/overnight_runner.py --dry-run --worktree
+   python3 runner/overnight_runner.py --worktree
+   ```
+
+---
+
+### 5. Running Manual Isolated Cyber Sandboxes
+
+* **Check available isolation backends on your machine:**
+  ```bash
+  python3 sandboxes/sandbox_ctl.py capabilities
+  ```
+* **Run an IaC/container scan inside a hardened Docker container:**
+  ```bash
+  python3 sandboxes/sandbox_ctl.py run-once --backend docker --workspace "$PWD" \
+    --cmd "trivy config /workspace/labs/vulnerable-stack/container"
+  ```
+* **Run an offline static/malware audit with zero network egress:**
+  ```bash
+  python3 sandboxes/sandbox_ctl.py run-once --backend docker --network none --workspace "$PWD" \
+    --cmd "bandit -r /workspace/labs/vulnerable-stack/ai-mcp"
+  ```
+* **Create, inspect, and tear down a persistent KVM MicroVM (on hosts with `/dev/kvm`):**
+  ```bash
+  python3 sandboxes/sandbox_ctl.py create --backend incus_vm --name sbx-lab
+  python3 sandboxes/sandbox_ctl.py exec --backend incus_vm --name sbx-lab --cmd "uname -a"
+  python3 sandboxes/sandbox_ctl.py destroy --backend incus_vm --name sbx-lab
+  ```
+
+---
+
+### 6. Receiving Morning Reports & Alerts on Your Phone (`ntfy`)
+
+1. Install the **ntfy** app on iOS or Android.
+2. Tap **`+`** (Subscribe to topic):
+   * **GitHub Cloud mode:** Enter the exact secret name you saved in `NTFY_TOPIC` (server `https://ntfy.sh`).
+   * **Private Tailscale mode:** Set server URL to your host's Tailscale endpoint (`http://<tailscale-ip>:8090`) and subscribe to `cyber-agents`.
+3. Whenever an overnight run finishes or a task is blocked by `scope.yaml`, you receive an instant push summary linking to the generated report.
+
+---
+
+## Documentation & Results
+
+* **[Technical Documentation](docs/TECHNICAL_DOCUMENTATION.md):** Deep dive into the 3-tier sandbox security model, scope gatekeeping, worktree/SARIF internals, and topology trade-offs.
+* **[Verification & Benchmark Results](docs/RESULTS.md):** Verified local validation checks, benchmark lab targets (`labs/vulnerable-stack/`), and cloud CI run history.
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE). Contributions, security personas, and sandbox adapters are welcome.
