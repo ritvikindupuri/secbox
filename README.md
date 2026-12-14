@@ -10,7 +10,6 @@
 
 <p align="center">
   <a href="docs/TECHNICAL_DOCUMENTATION.md">Technical Documentation</a> &bull;
-  <a href="docs/RESULTS.md">Benchmark &amp; Verification Results</a> &bull;
   <a href="agents/AGENTS.md">Agent Personas</a> &bull;
   <a href="docs/chatgpt-dot-openapi.yaml">ChatGPT Dot Schema</a> &bull;
   <a href="LICENSE">MIT License</a>
@@ -20,11 +19,11 @@
 
 ## Overview
 
-**SecBox** (`ritvikindupuri/secbox`) is an open-source, autonomous cybersecurity operations and remediation platform built to run **while you sleep** — both as a personal 24/7 cyber lab and as a company-ready DevSecOps automation pipeline.
+**SecBox** is an autonomous security operations and remediation platform built to run **while you sleep** — whether as a personal 24/7 cyber research lab or a company DevSecOps pipeline.
 
-Instead of dumping raw scanner noise, SecBox pairs frontier Google AI agents (**Gemini CLI** via free Google AI Studio API keys and **Google Antigravity**) with isolated execution sandboxes (**Docker**, **Incus KVM MicroVMs**, and **Modal** on-demand burst compute), strict target-scope gating, isolated Git worktree remediation, **SARIF 2.1.0** reporting, draft pull requests, and instant mobile control — deployable across **GitHub Actions + Codespaces**, **WSL2 / local Linux**, or **Oracle Cloud Always Free**.
+Security teams and solo engineers don't need another scanner that dumps thousands of raw alerts into a spreadsheet. SecBox goes a step further: you tell it what to check from your phone (or let it run on a nightly schedule), it verifies every target against an explicit allowlist, runs tools inside disposable isolated sandboxes, writes concrete fixes (hardened containers, least-privilege cloud policies, patched AI tool boundaries, and detection rules), and delivers review-ready pull requests and morning summaries straight to your phone.
 
-> Looking for deep architectural internals or verification outputs? Read the [Technical Documentation](docs/TECHNICAL_DOCUMENTATION.md) and the [Verification & Benchmark Results](docs/RESULTS.md).
+> For deep isolation guarantees, scope-gate internals, and deployment trade-offs, read the [Technical Documentation](docs/TECHNICAL_DOCUMENTATION.md).
 
 ---
 
@@ -46,7 +45,7 @@ Instead of dumping raw scanner noise, SecBox pairs frontier Google AI agents (**
 * **Multiple Phone Control Channels:**
   * Operate everything from your phone via **ChatGPT (`SecBox Dot`)**, **GitHub Mobile**, **GitHub Codespaces**, **T3 Code** over **Tailscale**, **Antigravity Remote Control**, or **Cloudflare Tunnel**, with instant push alerts via **ntfy**.
 * **Built-In Vulnerable Benchmark Lab (`labs/vulnerable-stack/`):**
-  * Pre-loaded with intentionally flawed Cloud, Container, and AI/MCP targets to benchmark scanner coverage and agent remediation quality safely. See [Benchmark Results](docs/RESULTS.md).
+  * Pre-loaded with intentionally flawed Cloud, Container, and AI/MCP targets to test scanner coverage and agent remediation safely offline.
 
 ---
 
@@ -268,10 +267,9 @@ Tell `SecBox Dot` when a task needs stricter isolation or extra compute:
 
 ---
 
-## Documentation & Results
+## Technical Documentation
 
-* **[Technical Documentation](docs/TECHNICAL_DOCUMENTATION.md):** Deep dive into the 3-tier sandbox security model, scope gatekeeping, worktree/SARIF internals, and topology trade-offs.
-* **[Verification & Benchmark Results](docs/RESULTS.md):** Verified local validation checks, benchmark lab targets (`labs/vulnerable-stack/`), and cloud CI run history.
+* **[Technical Documentation](docs/TECHNICAL_DOCUMENTATION.md):** Deep dive into the 3-tier sandbox security model, scope gatekeeping, worktree/SARIF internals, benchmark lab targets, and deployment topology trade-offs.
 * **[ChatGPT Dot OpenAPI Schema](docs/chatgpt-dot-openapi.yaml):** Ready-to-paste OpenAPI 3.1.0 specification for phone control via ChatGPT Custom GPT Actions.
 
 ---
