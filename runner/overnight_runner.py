@@ -94,7 +94,9 @@ def is_target_authorized(target: str | None, scope: dict[str, Any]) -> bool:
 def notify_phone(title: str, message: str, priority: str = "default") -> None:
     """Send a push notification via ntfy (best-effort, never crashes runner)."""
     ntfy_url = os.environ.get("NTFY_URL", "http://127.0.0.1:8090").rstrip("/")
-    topic = os.environ.get("NTFY_TOPIC", "cyber-agents")
+    topic = os.environ.get("NTFY_TOPIC", "cyber-agents").strip()
+    if not topic:
+        return
     endpoint = f"{ntfy_url}/{topic}"
     req = urllib_request.Request(
         endpoint,

@@ -45,8 +45,14 @@ jobs:
           docker build -t cyber-toolbox:latest -f docker/Dockerfile.cyber-toolbox docker
 
       - name: Install Claude Code CLI (when ANTHROPIC_API_KEY is configured)
-        if: ${{ secrets.ANTHROPIC_API_KEY != '' }}
-        run: npm install -g @anthropic-ai/claude-code
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [ -n "${ANTHROPIC_API_KEY}" ]; then
+            npm install -g @anthropic-ai/claude-code
+          else
+            echo "ANTHROPIC_API_KEY not set; skipping Claude Code CLI install."
+          fi
 
       - name: Prepare cloud scope and backlog
         run: |
