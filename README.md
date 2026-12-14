@@ -268,8 +268,8 @@ Replace the `<PLACEHOLDER>` values with your target path, image, or repository (
 * **Blue Team (`blue-team`):**
   > *"Ask `blue-team` to draft least-privilege Falco detection rules for `<CONTAINER_OR_SERVICE_NAME>` (for example, `cyber-toolbox`) in namespace `<K8S_NAMESPACE>` to alert on unexpected interactive shells or `/var/run/docker.sock` access."*
 
-* **Purple Team (`purple-team`):**
-  > *"Run a `purple-team` verification inside an offline `--network none` Docker container running `<IMAGE_NAME:TAG>` (default: `cyber-toolbox:latest`) to confirm non-root execution (`id`) and dropped Linux capabilities (`capsh --print`)."*
+* **Purple Team (`purple-team`, runs inside the runner's local Docker daemon using `cyber-toolbox:latest` built by the workflow or any public registry image, not a private container on your laptop):**
+  > *"Run a `purple-team` verification inside an offline `--network none` Docker container on the runner using `<IMAGE_NAME_OR_PUBLIC_TAG>` (default: `cyber-toolbox:latest`, or a public image such as `ubuntu:24.04`) to confirm non-root execution (`id`) and dropped Linux capabilities (`capsh --print`)."*
 
 ---
 
