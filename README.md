@@ -179,6 +179,13 @@ Reply with "SecBox Dot online" and list the quick commands I can send you.
 
 Once **`SecBox Dot`** is configured and initialized in your ChatGPT mobile or web app, you interact with SecBox exclusively using plain, natural-language prompts—no terminal commands required.
 
+### What Happens When You Message `SecBox Dot`
+
+1. **You text or speak to `SecBox Dot` on your phone** (e.g., *"Run a container security audit on our Kubernetes manifests"*).
+2. **`Dot` dispatches the job and stops immediately (~2 seconds):** ChatGPT does **not** run security tools or Docker inside ChatGPT's own sandbox and does **not** stay open burning your ChatGPT usage. `Dot` simply sends a single GitHub Actions trigger (`cyber-audit.yml`) with your chosen `role` and `task_prompt`.
+3. **GitHub's cloud handles all compute & Docker containers:** GitHub spins up a fresh, disposable cloud Ubuntu VM (`ubuntu-latest`), builds and launches the hardened **`cyber-toolbox` Docker container** (non-root, dropped capabilities, `--network none` isolation), runs the scanners and **Gemini CLI** (`gemini-4-hydrogen`), exports `latest.sarif` + reports, opens a draft PR with fixes, and tears the VM down automatically.
+4. **You check back or get pinged when it finishes:** Ask `Dot` for status/PR summaries anytime, or let `ntfy` / GitHub Mobile alert your phone when the PR is ready to review.
+
 ---
 
 ### 1. Run Cloud, Container & AI Security Audits
