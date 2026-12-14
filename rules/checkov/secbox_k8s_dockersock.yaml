@@ -1,0 +1,11 @@
+metadata:
+  id: "SECBOX_CKV_K8S_DOCKERSOCK"
+  name: "Ensure Kubernetes Deployments never mount /var/run/docker.sock"
+  category: "KUBERNETES"
+definition:
+  cond_type: "attribute"
+  resource_types:
+    - "Deployment"
+  attribute: "spec.template.spec.volumes.*.hostPath.path"
+  operator: "not_contains"
+  value: "/var/run/docker.sock"

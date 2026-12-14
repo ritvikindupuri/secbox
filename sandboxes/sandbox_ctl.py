@@ -1,16 +1,14 @@
 #!/usr/bin/env python3
-"""Unified sandbox controller for autonomous cyber agents.
+"""Unified sandbox controller for SecBox DevSecOps operations.
 
-Supports hardened Docker containers (works on $0 OCI ARM64 & any Linux host),
-Incus KVM VMs/containers (auto-detected when /dev/kvm is present), and
-ephemeral Modal sandboxes/GPUs ($30/mo free tier, zero idle cost).
+Runs ephemeral offline Docker containers (`--cap-drop=ALL`, non-root `UID 1001`,
+optional `--network none`) or Incus KVM VMs when `/dev/kvm` is present.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import platform
 import shutil
 import subprocess
@@ -22,7 +20,7 @@ from typing import Sequence
 DEFAULT_DOCKER_IMAGE = "cyber-toolbox:latest"
 DEFAULT_SANDBOX_NET = "cyber-sandbox-net"
 DEFAULT_INCUS_IMAGE = "images:ubuntu/24.04"
-MODAL_SCRIPT = Path(__file__).with_name("modal_burst.py")
+DEFAULT_RULES_DIR = Path(__file__).resolve().parent.parent / "rules"
 
 
 def _run(cmd: Sequence[str], check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -30,11 +28,10 @@ def _run(cmd: Sequence[str], check: bool = True) -> subprocess.CompletedProcess[
 
 
 def detect_capabilities() -> dict[str, object]:
-    """Inspect host virtualization, container, and free burst backends."""
+    """Inspect host virtualization and container backends."""
     has_kvm = Path("/dev/kvm").exists()
     has_docker = shutil.which("docker") is not None
     has_incus = shutil.which("incus") is not None
-    has_modal = shutil.which("modal") is not None
     return {
         "arch": platform.machine(),
         "has_kvm": has_kvm,
@@ -42,13 +39,16 @@ def detect_capabilities() -> dict[str, object]:
             "docker": has_docker,
             "incus_vm": has_incus and has_kvm,
             "incus_container": has_incus,
-            "modal": has_modal,
         },
         "recommended_default": "incus_vm" if (has_incus and has_kvm) else "docker",
     }
 
 
-def _docker_security_flags(network: str, workspace: str | None) -> list[str]:
+def _docker_security_flags(
+    network: str,
+    workspace: str | None,
+    rules_dir: str | None = None,
+) -> list[str]:
     flags = [
         "--cap-drop=ALL",
         "--security-opt=no-new-privileges:true",
@@ -61,6 +61,9 @@ def _docker_security_flags(network: str, workspace: str | None) -> list[str]:
     if workspace:
         abs_ws = str(Path(workspace).resolve())
         flags.extend(["-v", f"{abs_ws}:/workspace:rw"])
+    resolved_rules = Path(rules_dir).resolve() if rules_dir else DEFAULT_RULES_DIR
+    if resolved_rules.exists():
+        flags.extend(["-v", f"{resolved_rules}:/rules:ro"])
     return flags
 
 
@@ -70,6 +73,7 @@ def create_sandbox(
     image: str,
     network: str,
     workspace: str | None,
+    rules_dir: str | None = None,
 ) -> dict[str, str]:
     """Create a persistent task-scoped sandbox."""
     if backend == "docker":
@@ -79,7 +83,7 @@ def create_sandbox(
             "-d",
             "--name",
             name,
-            *_docker_security_flags(network, workspace),
+            *_docker_security_flags(network, workspace, rules_dir),
             image,
             "sleep",
             "infinity",
@@ -96,7 +100,7 @@ def create_sandbox(
             _run(["incus", "config", "device", "add", name, "ws", "disk", f"source={Path(workspace).resolve()}", "path=/workspace"])
         return {"backend": backend, "name": name, "id": name}
 
-    raise ValueError(f"Persistent create not supported for backend '{backend}'. Use 'run-once' for modal.")
+    raise ValueError(f"Unsupported backend: {backend}")
 
 
 def exec_sandbox(backend: str, name: str, command: str) -> int:
@@ -107,9 +111,7 @@ def exec_sandbox(backend: str, name: str, command: str) -> int:
         cmd = ["incus", "exec", name, "--", "bash", "-lc", command]
     else:
         raise ValueError(f"Unsupported backend for exec: {backend}")
-
-    proc = subprocess.run(cmd)
-    return proc.returncode
+    return subprocess.run(cmd).returncode
 
 
 def run_once(
@@ -118,7 +120,7 @@ def run_once(
     image: str,
     network: str,
     workspace: str | None,
-    gpu: str | None,
+    rules_dir: str | None = None,
 ) -> int:
     """Run a single command in an ephemeral sandbox that self-destructs on exit."""
     if backend == "docker":
@@ -126,7 +128,7 @@ def run_once(
             "docker",
             "run",
             "--rm",
-            *_docker_security_flags(network, workspace),
+            *_docker_security_flags(network, workspace, rules_dir),
             image,
             "bash",
             "-lc",
@@ -137,18 +139,10 @@ def run_once(
     if backend in ("incus_vm", "incus_container"):
         name = f"sbx-{uuid.uuid4().hex[:8]}"
         try:
-            create_sandbox(backend, name, image, network, workspace)
+            create_sandbox(backend, name, image, network, workspace, rules_dir)
             return exec_sandbox(backend, name, command)
         finally:
             _run(["incus", "delete", "--force", name], check=False)
-
-    if backend == "modal":
-        if not MODAL_SCRIPT.exists():
-            raise FileNotFoundError(f"Missing Modal runner: {MODAL_SCRIPT}")
-        cmd = ["modal", "run", str(MODAL_SCRIPT), "--cmd", command]
-        if gpu:
-            cmd.extend(["--gpu", gpu])
-        return subprocess.run(cmd).returncode
 
     raise ValueError(f"Unknown backend: {backend}")
 
@@ -164,7 +158,7 @@ def destroy_sandbox(backend: str, name: str) -> None:
 
 
 def list_sandboxes() -> dict[str, list[str]]:
-    """List active cyber sandboxes across local backends."""
+    """List active sandboxes across local backends."""
     result: dict[str, list[str]] = {"docker": [], "incus": []}
     if shutil.which("docker"):
         res = _run(["docker", "ps", "--filter", "name=sbx-", "--format", "{{.Names}} ({{.Status}})"], check=False)
@@ -176,7 +170,7 @@ def list_sandboxes() -> dict[str, list[str]]:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Cyber Agent Sandbox Controller")
+    parser = argparse.ArgumentParser(description="SecBox Hardened Sandbox Controller")
     sub = parser.add_subparsers(dest="action", required=True)
 
     sub.add_parser("capabilities", help="Show host virtualization and sandbox backends")
@@ -186,8 +180,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_create.add_argument("--backend", default="docker", choices=["docker", "incus_vm", "incus_container"])
     p_create.add_argument("--name", default=f"sbx-{uuid.uuid4().hex[:8]}")
     p_create.add_argument("--image", default=None)
-    p_create.add_argument("--network", default=DEFAULT_SANDBOX_NET, help="Use 'none' for offline malware/static analysis")
+    p_create.add_argument("--network", default=DEFAULT_SANDBOX_NET, help="Use 'none' for offline static analysis")
     p_create.add_argument("--workspace", default=None)
+    p_create.add_argument("--rules", default=None, help="Optional rules directory mounted read-only at /rules")
 
     p_exec = sub.add_parser("exec", help="Execute command in an existing sandbox")
     p_exec.add_argument("--backend", default="docker", choices=["docker", "incus_vm", "incus_container"])
@@ -195,11 +190,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_exec.add_argument("--cmd", required=True)
 
     p_once = sub.add_parser("run-once", help="Run command in an ephemeral sandbox")
-    p_once.add_argument("--backend", default="docker", choices=["docker", "incus_vm", "incus_container", "modal"])
+    p_once.add_argument("--backend", default="docker", choices=["docker", "incus_vm", "incus_container"])
     p_once.add_argument("--image", default=None)
     p_once.add_argument("--network", default=DEFAULT_SANDBOX_NET)
     p_once.add_argument("--workspace", default=None)
-    p_once.add_argument("--gpu", default=None, help="Optional GPU type for modal backend (e.g. T4, L4, A10G)")
+    p_once.add_argument("--rules", default=None, help="Optional rules directory mounted read-only at /rules")
     p_once.add_argument("--cmd", required=True)
 
     p_rm = sub.add_parser("destroy", help="Destroy a sandbox")
@@ -222,7 +217,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.action == "create":
         image = args.image or (DEFAULT_DOCKER_IMAGE if args.backend == "docker" else DEFAULT_INCUS_IMAGE)
-        info = create_sandbox(args.backend, args.name, image, args.network, args.workspace)
+        info = create_sandbox(args.backend, args.name, image, args.network, args.workspace, args.rules)
         print(json.dumps(info, indent=2))
         return 0
 
@@ -231,7 +226,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.action == "run-once":
         image = args.image or (DEFAULT_DOCKER_IMAGE if args.backend == "docker" else DEFAULT_INCUS_IMAGE)
-        return run_once(args.backend, args.cmd, image, args.network, args.workspace, args.gpu)
+        return run_once(args.backend, args.cmd, image, args.network, args.workspace, args.rules)
 
     if args.action == "destroy":
         destroy_sandbox(args.backend, args.name)

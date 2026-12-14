@@ -1,8 +1,14 @@
 name: Nightly 6-Agent Cyber Range
 
 on:
+  pull_request:
+    paths:
+      - "rules/**"
+      - "labs/**"
+      - "runner/cyber_range.py"
+      - ".github/workflows/cyber-range.yml"
   schedule:
-    # Runs nightly at 02:00 UTC for continuous Purple-Team attack-vs-defense training drills
+    # Runs nightly at 02:00 UTC for Detection-as-Code regression and 6-agent Cyber Range drills
     - cron: "0 2 * * *"
   workflow_dispatch:
     inputs:
@@ -74,7 +80,7 @@ jobs:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC || '' }}
         run: |
           MODE="${{ inputs.mode || 'full-agent-drill' }}"
-          if [ -z "${GEMINI_API_KEY}" ]; then
+          if [ -z "${GEMINI_API_KEY}" ] || [ "${{ github.event_name }}" = "pull_request" ]; then
             MODE="deterministic-only"
           fi
           python3 runner/cyber_range.py \

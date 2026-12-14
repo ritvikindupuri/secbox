@@ -1,0 +1,48 @@
+rules:
+  - id: secbox.ai.subprocess-shell-true
+    languages: [python]
+    severity: ERROR
+    message: >
+      Avoid shell=True in AI/MCP tool handlers. Unsanitized tool arguments or model outputs
+      can trigger OS command injection. Pass an argument list with shell=False.
+    patterns:
+      - pattern-either:
+          - pattern: subprocess.run(..., shell=True, ...)
+          - pattern: subprocess.Popen(..., shell=True, ...)
+          - pattern: subprocess.check_output(..., shell=True, ...)
+          - pattern: subprocess.call(..., shell=True, ...)
+
+  - id: secbox.ai.dynamic-eval-exec
+    languages: [python]
+    severity: ERROR
+    message: >
+      Dynamic eval()/exec() in agent or tool code enables arbitrary code execution from
+      untrusted prompts or retrieved documents.
+    patterns:
+      - pattern-either:
+          - pattern: eval($ARG)
+          - pattern: exec($ARG)
+
+  - id: secbox.ai.insecure-tls-verify-false
+    languages: [python]
+    severity: WARNING
+    message: >
+      TLS certificate verification is disabled (verify=False), exposing agent tool traffic
+      to MitM interception.
+    patterns:
+      - pattern-either:
+          - pattern: requests.$METHOD(..., verify=False, ...)
+          - pattern: httpx.$METHOD(..., verify=False, ...)
+
+  - id: secbox.ai.raw-path-join-traversal
+    languages: [python]
+    severity: WARNING
+    message: >
+      Joining relative paths onto a base workspace Path without resolve().is_relative_to()
+      canonicalization can allow path traversal (`../`) reads or writes.
+    patterns:
+      - pattern: |
+          $TARGET = Path($BASE) / $REL
+      - pattern-not-inside: |
+          ...
+          $TARGET.resolve().is_relative_to(...)

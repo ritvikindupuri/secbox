@@ -1,0 +1,33 @@
+# SecBox Detection-as-Code Falco rules (CNCF Falco 0.35+)
+- rule: SecBox Docker Socket Access Inside Container
+  desc: Detect container processes attempting to open the host Docker daemon socket.
+  condition: >
+    open_read and container and container.id != host and
+    fd.name startswith /var/run/docker.sock
+  output: >
+    Docker socket read inside container (ns=%k8s.ns.name pod=%k8s.pod.name
+    image=%container.image.repository proc=%proc.name fd=%fd.name)
+  priority: CRITICAL
+  tags: [container, escape, secbox]
+  exceptions:
+    - name: approved_runtime_collectors
+      fields: [k8s.ns.name, proc.name, container.image.repository]
+      comps: [in, in, in]
+      values: []
+
+- rule: SecBox Unexpected Interactive Shell in Container
+  desc: Alert when an interactive shell starts inside a non-host container.
+  condition: >
+    spawned_process and container and container.id != host and
+    proc.name in (bash, sh, zsh, dash) and
+    proc.tty != 0
+  output: >
+    Interactive shell spawned in container (ns=%k8s.ns.name pod=%k8s.pod.name
+    image=%container.image.repository proc=%proc.name parent=%proc.pname cmdline=%proc.cmdline)
+  priority: WARNING
+  tags: [container, shell, secbox]
+  exceptions:
+    - name: approved_debug_shells
+      fields: [k8s.ns.name, proc.name, container.image.repository]
+      comps: [in, in, in]
+      values: []

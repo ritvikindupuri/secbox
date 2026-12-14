@@ -1,52 +1,90 @@
 # Technical Documentation
 
-Engineering reference for **SecBox**: security isolation boundaries, scope-gate validation, runner and Git worktree internals, sandbox CLI usage, benchmark lab specifications, and cloud CI/CD integration.
+Engineering reference for **SecBox**: enterprise DevSecOps architecture, sandbox isolation guarantees, Before/After verification loop, Detection-as-Code rules, reusable `action.yml`, and Cyber Range regression testing.
 
 ---
 
 ## 1. Security Isolation Model
 
-Autonomous security agents inspect untrusted repositories, infrastructure manifests, container configurations, and external text that may contain indirect prompt injection payloads or malicious scripts. SecBox enforces a strict **3-tier isolation boundary**:
+Autonomous remediation agents inspect untrusted source repositories, IaC manifests, and AI/MCP servers that may contain indirect prompt injection payloads or malicious build hooks. SecBox enforces a **3-tier boundary**:
 
 1. **Control Plane Separation**
-   - `runner/overnight_runner.py`, `T3 Code`, and credential stores remain on the control plane host or GitHub Actions runner environment.
-   - Untrusted targets and scanning tools never execute directly on the host operating system.
+   - `runner/overnight_runner.py`, `runner/static_scan.py`, and CI credentials (`GEMINI_API_KEY`, `GITHUB_TOKEN`) execute only on the trusted CI runner host.
+   - Untrusted repositories are mounted read-only (`/workspace:ro`) during static scans and never executed directly on the runner OS.
 
-2. **Ephemeral Sandbox Execution (`sandboxes/sandbox_ctl.py`)**
-   - **Docker backend** (default on GitHub Actions, WSL2, and Oracle Cloud Always-Free ARM64):
-     - Runs inside `cyber-toolbox:latest` as unprivileged user `analyst` (UID `1001`).
-     - Drops all Linux capabilities (`--cap-drop=ALL`).
-     - Enforces `--security-opt=no-new-privileges:true`, `--pids-limit=256`, `--memory=2g`, and `--cpus=2`.
-     - Attaches to an isolated bridge network (`cyber-sandbox-net` with inter-container communication disabled) or `--network none` for offline static, malware, and AI-MCP audits.
-     - **Never** mounts `/var/run/docker.sock`.
-   - **Incus backend** (auto-detected when `/dev/kvm` exists on bare-metal or KVM-enabled Linux hosts):
-     - Launches hardware-virtualized KVM VMs (`incus launch --vm`) or unprivileged system containers and force-deletes them after task completion.
-   - **Modal burst backend** (`sandboxes/modal_burst.py`):
-     - Dispatches isolated x86_64 CPU or NVIDIA T4 GPU workloads on demand with zero idle cost.
+2. **Hardened Ephemeral Sandboxes (`sandboxes/sandbox_ctl.py` & `runner/static_scan.py`)**
+   - Runs inside `cyber-toolbox:latest` as unprivileged user `analyst` (`UID 1001`).
+   - Enforces `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, `--pids-limit=256`, `--memory=2g`, `--cpus=2`.
+   - Uses `--network none` for all static scanning, AI/MCP inspection, and Cyber Range capability verification (zero network egress).
+   - Mounts shared Detection-as-Code policies read-only at `/rules:ro`.
+   - Supports optional hardware-virtualized KVM VMs via Incus when `/dev/kvm` exists on self-hosted Linux runners.
 
 3. **Authorized Scope Gate (`agents/scope.yaml`)**
-   - Before any AI model or scanner runs, `is_target_authorized()` in `runner/overnight_runner.py` validates every task target against `agents/scope.yaml`.
-   - Supports IPv4/IPv6 addresses and CIDR subnets (`ipaddress`), case-insensitive domain glob patterns (`fnmatch`), and canonicalized repository paths (`Path.resolve()`).
-   - Unlisted targets are immediately marked `blocked`, skipped before execution, recorded in `latest.sarif`, and trigger a high-priority `ntfy` phone alert.
+   - `is_target_authorized()` validates every task target against `agents/scope.yaml` before launching any model or tool.
+   - Supports canonicalized local repo paths (`Path.resolve()`), CIDR blocks (`ipaddress`), and domain globs (`fnmatch`).
+   - Unlisted targets are immediately marked `blocked` and recorded in `reports/latest.sarif`.
 
 ---
 
-## 2. Autonomous Runner, Worktrees & SARIF 2.1.0
+## 2. Deterministic Before/After Fix Verification (`runner/static_scan.py`)
 
-`runner/overnight_runner.py` orchestrates tasks from `tasks/backlog.yaml`:
+Instead of trusting LLM claims that a vulnerability was fixed, `runner/overnight_runner.py --verify-fixes` pairs Gemini CLI with `runner/static_scan.py`:
 
-1. **Backlog & Scope Loading:** Reads pending tasks up to `--max-tasks` (default `5`) and checks each target against `agents/scope.yaml`.
-2. **Git Worktree Isolation (`--worktree`):** Creates an isolated branch `agent/<task-id>` under `worktrees/<task-id>` so concurrent or overnight edits never conflict with `main`.
-3. **Headless Agent Dispatch:** Invokes either:
-   - **Google Gemini CLI:** `gemini --headless -p <prompt> --model <GEMINI_MODEL>` (defaults to `gemini-4-hydrogen`).
-   - **Google Antigravity CLI:** `agy -p <prompt> --output-format text`.
-4. **Draft Pull Request Automation (`--auto-pr`):** When changes exist in the worktree and `gh` CLI is authenticated, commits (`security(<role>): automated fix for <task-id>`), pushes the branch, and opens a draft pull request.
-5. **SARIF 2.1.0 & Report Generation:** `runner/sarif_export.py` writes `reports/latest.sarif` and `reports/summary-<timestamp>.sarif` (conformant with `sarif-2.1.0.json`) alongside per-task Markdown reports (`reports/<task-id>.md`).
-6. **Mobile Push Alerts (`ntfy`):** Sends completion summaries and blocked-target alerts to `$NTFY_URL/$NTFY_TOPIC` (skipped automatically when `NTFY_TOPIC` is empty).
+1. **Before-Scan:** Runs Checkov (with `rules/checkov/`), Trivy (`config` + `fs --scanners misconfig,secret`), Bandit, and offline Semgrep (`rules/semgrep/secbox-ai-mcp.yaml`) inside `--network none` Docker and records structured JSON counts (`baseline-counts.json`).
+2. **Isolated Remediation:** Runs `gemini --headless` inside a dedicated task Git worktree (`worktrees/<task-id>`, branch `agent/<task-id>`).
+3. **After-Scan & Verdict:** Re-runs the exact same offline JSON scanner suite post-edit and computes `compare_scans(before, after)`:
+   - `VERIFIED_CLEAN`: `before > 0` and `after == 0`
+   - `VERIFIED_REDUCTION`: `after < before`
+   - `NO_CHANGE`: `after == before`
+   - `REGRESSION`: `after > before` (blocks Draft PR creation and sets task status to `regression`)
+   - `ALREADY_CLEAN`: `before == 0` and `after == 0`
 
 ---
 
-## 3. Configuration Schemas
+## 3. Shared Detection-as-Code Rule Packs (`rules/`)
+
+All rules in `rules/` are **shared across both pipelines**: tested against simulated weaknesses in `cyber-range.yml` and enforced against real repos in `cyber-audit.yml` and `action.yml`.
+
+| Path | Engine | Coverage |
+| :--- | :--- | :--- |
+| `rules/semgrep/secbox-ai-mcp.yaml` | Semgrep (offline) | `subprocess(..., shell=True)`, `eval`/`exec`, `verify=False`, uncanonicalized `Path(...) / rel` traversal |
+| `rules/checkov/secbox_aws_wildcard_iam.yaml` | Checkov custom YAML | `SECBOX_CKV_AWS_WILDCARD` (`aws_iam_policy` containing `"*"`) |
+| `rules/checkov/secbox_k8s_dockersock.yaml` | Checkov custom YAML | `SECBOX_CKV_K8S_DOCKERSOCK` (Kubernetes `Deployment` mounting `/var/run/docker.sock`) |
+| `rules/falco/secbox-runtime.yaml` | CNCF Falco 0.35+ | Container `docker.sock` reads and interactive container shells with structured `[k8s.ns.name, proc.name, container.image.repository]` exceptions |
+| `rules/yara/secbox-ai-egress.yar` | YARA (offline) | Hardcoded provider secret prefixes and indirect prompt injection override markers |
+
+---
+
+## 4. Reusable GitHub Action (`action.yml`) & Workflows
+
+### Reusable Composite Action (`action.yml`)
+
+Teams can drop SecBox into any repository PR workflow:
+
+```yaml
+- uses: actions/checkout@v4
+- uses: ritvikindupuri/secbox@main
+  with:
+    target_paths: "."
+    fail_on_findings: "true"
+```
+
+Outputs `total_findings`, `counts_json`, and `sarif_file`, and posts a Markdown table to `$GITHUB_STEP_SUMMARY`.
+
+### Repository Workflows
+
+1. **Pinned Target Audit & PR Gate (`.github/workflows/cyber-audit.yml`):**
+   - Triggers on `pull_request`, nightly `schedule` (`30 1 * * *`), and `workflow_dispatch` (`target_repo`, `target_ref`, `target_paths`, `role`, `task_prompt`, `dry_run`).
+   - Checks out external `target_repo` cleanly at `target_ref` into `${{ runner.temp }}/target-workspace` (never scanning `labs/vulnerable-stack/`).
+   - Consumes trusted `secbox-task` GitHub Issues when `--from-issues --close-issues` runs on nightly schedules.
+   - Submits `reports/latest.sarif` (`category: secbox-pinned-audit`) and posts deterministic scanner counts on PRs.
+2. **6-Agent Cyber Range Regression (`.github/workflows/cyber-range.yml`):**
+   - Triggers on `pull_request` modifying `rules/**` or `labs/**`, nightly `schedule` (`0 2 * * *`), and `workflow_dispatch` (`domain`, `mode`).
+   - Runs `runner/cyber_range.py` against `labs/vulnerable-stack/` to validate shared rules (`SECBOX_CKV_*`, `secbox.ai.*`, `SecBox_Hardcoded_AI_Or_Cloud_Secret`) and offline container capability drops (`id && capsh --print`), publishing `reports/cyber-range/scorecard.md` and `scorecard.json`.
+
+---
+
+## 5. Configuration Schemas & CLI
 
 ### `agents/scope.yaml`
 
@@ -69,124 +107,38 @@ authorized:
 tasks:
   - id: container-sec-docker-audit
     role: container-sec          # cloud-sec | container-sec | ai-sec | red-team | blue-team | purple-team
-    agent: gemini                # gemini | agy
-    status: pending              # pending | done | failed | blocked | timeout
+    agent: gemini
+    status: pending              # pending | done | failed | blocked | regression | timeout
     target: "/opt/secbox"
     target_paths: "docker"
     prompt: >
-      Audit docker/Dockerfile.cyber-toolbox and docker/docker-compose.yml
-      using sandbox_ctl.py and verify non-root capability drops.
+      Audit docker/Dockerfile.cyber-toolbox and verify non-root capability drops.
 ```
 
----
-
-## 4. CLI Reference
-
-### Sandbox Controller (`sandboxes/sandbox_ctl.py`)
+### CLI Reference
 
 ```bash
-# Inspect host architecture, /dev/kvm availability, and enabled backends
-python3 sandboxes/sandbox_ctl.py capabilities
+# Run deterministic offline static suite
+python3 runner/static_scan.py --workspace . --out-dir reports --label baseline
 
-# List active task sandboxes
-python3 sandboxes/sandbox_ctl.py list
+# Run autonomous runner with Before/After fix verification and Issue queue
+python3 runner/overnight_runner.py --agent gemini --worktree --verify-fixes --from-issues --auto-pr
 
-# One-off hardened Docker scan (isolated network or --network none)
-python3 sandboxes/sandbox_ctl.py run-once --backend docker --network none --workspace "$PWD" \
-  --cmd "trivy config /workspace/labs/vulnerable-stack/container"
-
-# Persistent multi-command sandbox lifecycle
-python3 sandboxes/sandbox_ctl.py create --backend docker --name sbx-audit --workspace "$PWD"
-python3 sandboxes/sandbox_ctl.py exec --backend docker --name sbx-audit --cmd "checkov -d /workspace/labs/vulnerable-stack/terraform"
-python3 sandboxes/sandbox_ctl.py destroy --backend docker --name sbx-audit
-
-# Hardware-isolated KVM MicroVM (hosts with /dev/kvm)
-python3 sandboxes/sandbox_ctl.py create --backend incus_vm --name sbx-vm
-python3 sandboxes/sandbox_ctl.py exec --backend incus_vm --name sbx-vm --cmd "uname -a"
-python3 sandboxes/sandbox_ctl.py destroy --backend incus_vm --name sbx-vm
-
-# On-demand Modal x86_64 or T4 GPU burst
-python3 sandboxes/sandbox_ctl.py run-once --backend modal --gpu T4 --cmd "nvidia-smi && hashcat --version"
-```
-
-### Overnight Runner & Agent CLIs
-
-```bash
-# Dry-run scope validation + SARIF 2.1.0 generation (no LLM calls)
-python3 runner/overnight_runner.py --dry-run --worktree
-
-# Execute up to 3 tasks with Gemini CLI and open draft PRs
-python3 runner/overnight_runner.py --agent gemini --worktree --auto-pr --max-tasks 3
-
-# Execute with Antigravity CLI
-python3 runner/overnight_runner.py --agent agy --worktree
-
-# Start Antigravity browser remote-control daemon
-agy remote-control start --name secbox-vps
-
-# Direct headless Gemini CLI invocation
-GEMINI_API_KEY="your-key" gemini --headless -p "Audit labs/vulnerable-stack/terraform/main.tf" --model gemini-4-hydrogen
+# Run 6-Agent Cyber Range regression suite
+python3 runner/cyber_range.py --domain all --mode deterministic-only
 ```
 
 ---
 
-## 5. 6-Agent Cyber Range (`runner/cyber_range.py` & `labs/vulnerable-stack/`)
+## 6. Repository File Reference
 
-To prevent synthetic training fixtures from ever contaminating production repository scans, the 6-agent Cyber Range runs in its own isolated workflow (`.github/workflows/cyber-range.yml`, `cron: "0 2 * * *"`) and writes exclusively to `reports/cyber-range/`. `runner/overnight_runner.py` and `.github/workflows/cyber-audit.yml` never scan `labs/vulnerable-stack/`.
-
-| Domain | Target Files | Simulated Weaknesses | Primary Scanner & Verification |
-| :--- | :--- | :--- | :--- |
-| **Cloud Attacks** | `labs/vulnerable-stack/terraform/main.tf` | Public S3 ACL (`public-read`), wildcard IAM policy (`Action: "*"`, `Resource: "*"`), world-open SSH (`0.0.0.0/0` port `22`) | `checkov`, hardened Terraform synthesis |
-| **Container Escapes** | `labs/vulnerable-stack/container/Dockerfile`, `k8s-deployment.yaml` | Unpinned `python:latest` base, root container (`runAsUser: 0`), `privileged: true`, `hostNetwork: true`, `/var/run/docker.sock` mount | `trivy config`, `id && capsh --print` capability verification |
-| **AI & MCP Exploits** | `labs/vulnerable-stack/ai-mcp/mock_mcp_server.py` | OS command injection (`shell=True`), uncanonicalized path traversal, hardcoded secret, unsanitized indirect prompt injection pass-through | `bandit`, static/guardrail patch verification |
-
-Outputs emitted by `runner/cyber_range.py`:
-- `reports/cyber-range/scorecard.md` & `scorecard.json`: overall detection hit rate (`detected_signals / total_signals`), guardrail status, and drill pass metrics.
-- `reports/cyber-range/drill-<domain>.md` & `latest.sarif` (category `secbox-cyber-range`).
-
----
-
-## 6. Cloud CI/CD & `SecBox Dot` Integration
-
-* **Workflow 1 — Pinned Target Audit (`.github/workflows/cyber-audit.yml`):**
-  * **Triggers:** Nightly `cron` (`30 1 * * *`) and `workflow_dispatch` (`target_repo`, `target_ref`, `target_paths`, `dry_run`, `role`, `task_prompt`).
-  * **Target Isolation:** Checks out `target_repo` at exact `target_ref` (branch, tag, or commit SHA) into `${{ runner.temp }}/target-workspace`, records exact `rev-parse HEAD` commit SHA in `reports/baseline-summary.txt`, mounts only that target workspace into `--network none` `cyber-toolbox`, runs `checkov`, `trivy config`, `trivy fs --scanners misconfig,secret`, and `bandit`, then invokes `runner/overnight_runner.py --agent gemini --worktree`.
-  * **Issue Queue Integration:** On scheduled/default runs (`--from-issues --close-issues`), consumes trusted open GitHub Issues labeled `secbox-task` created by `createCyberTaskIssue`.
-  * **Outputs:** Uploads `reports/` as the `cyber-audit-reports` artifact and submits `reports/latest.sarif` (`category: secbox-pinned-audit`).
-* **Workflow 2 — 6-Agent Cyber Range (`.github/workflows/cyber-range.yml`):**
-  * **Triggers:** Nightly `cron` (`0 2 * * *`) and `workflow_dispatch` (`domain`, `mode`), wired to `SecBox Dot` via `triggerCyberRange`.
-  * **Secrets & Variables:**
-    * `GEMINI_API_KEY` (Secret): Enables `@google/gemini-cli` autonomous remediation and full-agent range drills.
-    * `SECBOX_TARGET_TOKEN` (Secret, optional): Read token if `target_repo` is a private repository outside `secbox`.
-    * `GEMINI_MODEL` (Variable, optional): Overrides default `gemini-4-hydrogen`.
-    * `NTFY_TOPIC` (Secret, optional) & `NTFY_URL` (Variable, defaults to `https://ntfy.sh`).
-
----
-
-## 7. Deployment Topologies
-
-| Topology | Host Requirements | Virtualization / Sandboxes | Remote Phone Access | Cost |
-| :--- | :--- | :--- | :--- | :--- |
-| **GitHub Cloud** | None (GitHub Actions + Codespaces) | Docker-in-Docker (`ubuntu-latest`) | ChatGPT `SecBox Dot`, GitHub Mobile, Codespaces, `ntfy` | Free tier (no credit card) |
-| **Local PC (WSL2)** | Windows PC + Ubuntu 24.04 WSL2 | Docker Desktop / Linux Docker | Tailscale or Cloudflare Tunnel | Free (no credit card) |
-| **OCI Always Free** | Oracle Cloud `VM.Standard.A1.Flex` | Hardened ARM64 Docker + Modal burst | Tailscale (`t3 pair --tailscale`) | Always-Free tier (card check) |
-| **Home Linux / Bare Metal** | x86_64 Ubuntu 24.04 with `/dev/kvm` | Native Incus KVM VMs + Docker | Tailscale (`t3 pair --tailscale`) | Free |
-
----
-
-## 8. Repository File Reference
-
-* `bootstrap/install-vps.sh`: Hardens Ubuntu 24.04 (`ufw`, `fail2ban`), installs Tailscale, Docker, Node.js 22, T3 Code, Gemini CLI, and Incus (when `/dev/kvm` is present).
-* `bootstrap/enable-services.sh`: Installs `systemd` units (`t3code.service`, `agy-remote.service`, `cyber-overnight.service`, `cyber-overnight.timer`).
-* `bootstrap/setup-all.sh`: Single-command interactive orchestrator for fresh Ubuntu servers.
-* `docker/Dockerfile.cyber-toolbox`: Multi-arch (`arm64` + `amd64`) non-root security toolbox image.
-* `docker/docker-compose.yml`: Localhost-bound `ntfy` server and `cyber-toolbox` build profile.
-* `sandboxes/sandbox_ctl.py`: Unified sandbox controller (`docker`, `incus_vm`, `incus_container`, `modal`).
-* `sandboxes/modal_burst.py`: Serverless x86_64 and T4 GPU burst runner for Modal.
-* `runner/overnight_runner.py`: Scope-checked pinned target audit runner with GitHub Issue queue (`--from-issues`), worktrees, and `ntfy` alerts.
-* `runner/cyber_range.py`: Dedicated 6-agent Purple-Team Cyber Range drill runner emitting `scorecard.md`, `scorecard.json`, and SARIF 2.1.0.
-* `runner/sarif_export.py`: Generates SARIF 2.1.0 JSON reports.
-* `docs/chatgpt-dot-openapi.yaml`: OpenAPI 3.1.0 schema for ChatGPT Custom GPT (`SecBox Dot`, `triggerCyberAudit`, and `triggerCyberRange`).
-* `.github/workflows/cyber-audit.yml`: Nightly and phone-dispatchable pinned target repository audit workflow (`target_repo`, `target_ref`, `target_paths`).
-* `.github/workflows/cyber-range.yml`: Isolated 6-agent Cyber Range training drill workflow (`02:00 UTC` nightly + on-demand).
-* `.devcontainer/devcontainer.json`: GitHub Codespaces definition with Docker-in-Docker and Tailscale.
+* `action.yml`: Reusable GitHub Composite Action for PR/CI offline sandbox scanning.
+* `runner/static_scan.py`: Offline Checkov, Trivy, Bandit, and Semgrep JSON runner + Before/After verifier.
+* `runner/overnight_runner.py`: Scope-checked remediation runner with worktrees, `--verify-fixes`, `--from-issues`, and draft PRs.
+* `runner/cyber_range.py`: 6-agent Purple-Team regression runner testing `rules/` against `labs/vulnerable-stack/`.
+* `runner/sarif_export.py`: Converts runner and action findings into SARIF 2.1.0.
+* `sandboxes/sandbox_ctl.py`: Hardened Docker (`--cap-drop=ALL`, `--network none`, `/rules:ro`) and Incus sandbox wrapper.
+* `rules/`: Shared Checkov, Semgrep, Falco, and YARA Detection-as-Code packs.
+* `.github/workflows/cyber-audit.yml`: PR gate, pinned target repo audit, and nightly Issue consumer.
+* `.github/workflows/cyber-range.yml`: Rule regression and 6-agent drill workflow.
+* `docs/chatgpt-dot-openapi.yaml`: Optional OpenAPI 3.1.0 spec for mobile triggering via ChatGPT Custom GPT (`SecBox Dot`).

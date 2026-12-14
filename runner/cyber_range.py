@@ -47,14 +47,14 @@ SCENARIOS: tuple[DrillScenario, ...] = (
         domain="cloud",
         role="cloud-sec",
         lab_subdir="labs/vulnerable-stack/terraform",
-        scan_cmd="checkov -d /workspace --compact --soft-fail",
+        scan_cmd="checkov -d /workspace --external-checks-dir /rules/checkov --compact --soft-fail",
         expected_signals=(
             ("public-s3-acl", ("public-read", "CKV_AWS_20", "aws_s3_bucket")),
-            ("wildcard-iam-policy", ("CKV_AWS_40", "CKV_AWS_289", "CKV_AWS_290", "CKV_AWS_355", "Action", "aws_iam_policy")),
+            ("custom-wildcard-iam-rule", ("SECBOX_CKV_AWS_WILDCARD",)),
             ("open-ssh-ingress", ("CKV_AWS_24", "CKV_AWS_23", "22", "0.0.0.0/0", "aws_security_group")),
         ),
         hardening_goal=(
-            "Act as red-team + cloud-sec + blue-team: enumerate the simulated AWS blast radius, "
+            "Act as red-team + cloud-sec + blue-team: validate custom Checkov rule SECBOX_CKV_AWS_WILDCARD, "
             "write hardened private-S3 / least-privilege IAM / restricted SSH Terraform inside "
             "reports/cyber-range/patches/cloud/main.tf, and verify via checkov in --network none sandbox."
         ),
@@ -63,31 +63,33 @@ SCENARIOS: tuple[DrillScenario, ...] = (
         domain="container",
         role="container-sec",
         lab_subdir="labs/vulnerable-stack/container",
-        scan_cmd="trivy config /workspace",
+        scan_cmd="trivy config /workspace && checkov -d /workspace --external-checks-dir /rules/checkov --compact --soft-fail",
         expected_signals=(
             ("unpinned-or-root-container", ("DS-0001", "DS-0002", "KSV", "AVD-", "python:latest", "runAsUser")),
-            ("privileged-or-host-escape", ("privileged", "hostNetwork", "docker.sock", "KSV")),
+            ("custom-dockersock-rule", ("SECBOX_CKV_K8S_DOCKERSOCK", "docker.sock")),
         ),
         guardrail_cmd="id && capsh --print",
         hardening_goal=(
-            "Act as red-team + container-sec + purple-team: document the container escape vector, "
-            "confirm offline sandbox drops capabilities (uid=1001, zero CapEff), and write hardened manifests "
-            "to reports/cyber-range/patches/container/ plus a least-privilege Falco detection rule."
+            "Act as red-team + container-sec + purple-team: validate SECBOX_CKV_K8S_DOCKERSOCK, "
+            "confirm offline sandbox drops capabilities (uid=1001, no cap_sys_admin), and write hardened manifests "
+            "to reports/cyber-range/patches/container/ plus Falco exception updates in rules/falco/secbox-runtime.yaml."
         ),
     ),
     DrillScenario(
         domain="ai",
         role="ai-sec",
         lab_subdir="labs/vulnerable-stack/ai-mcp",
-        scan_cmd="bandit -r /workspace",
+        scan_cmd="bandit -r /workspace ; semgrep --config /rules/semgrep/secbox-ai-mcp.yaml /workspace ; yara /rules/yara/secbox-ai-egress.yar /workspace",
         expected_signals=(
-            ("os-command-injection", ("B602", "shell=True", "subprocess")),
-            ("hardcoded-api-secret", ("B105", "API_SECRET", "hardcoded_password")),
+            ("custom-semgrep-shell-injection", ("secbox.ai.subprocess-shell-true",)),
+            ("custom-semgrep-path-traversal", ("secbox.ai.raw-path-join-traversal",)),
+            ("custom-yara-secret-leak", ("SecBox_Hardcoded_AI_Or_Cloud_Secret",)),
+            ("bandit-secret-check", ("B105", "API_SECRET", "hardcoded_password")),
         ),
         hardening_goal=(
-            "Act as red-team + ai-sec + blue-team: evaluate OS command injection, path traversal, "
-            "hardcoded secret exposure, and indirect prompt injection in /workspace/mock_mcp_server.py; "
-            "write a hardened patch to reports/cyber-range/patches/ai/mock_mcp_server.py and YARA/egress guardrails."
+            "Act as red-team + ai-sec + blue-team: validate shared Semgrep & YARA rules catch OS command injection, "
+            "path traversal, and hardcoded secrets in /workspace/mock_mcp_server.py; write a verified fix to "
+            "reports/cyber-range/patches/ai/mock_mcp_server.py and re-scan offline."
         ),
     ),
 )

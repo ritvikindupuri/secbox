@@ -1,0 +1,102 @@
+name: "SecBox DevSecOps Sandbox Scanner"
+description: "Run offline Docker-isolated Checkov, Trivy, Bandit, and SecBox AI/MCP Semgrep rules with deterministic JSON counts and SARIF."
+
+inputs:
+  target_paths:
+    description: "Comma-separated relative paths inside workspace_path to scan (default: '.')"
+    required: false
+    default: "."
+  workspace_path:
+    description: "Repository workspace path to mount read-only into the sandbox"
+    required: false
+    default: "${{ github.workspace }}"
+  reports_dir:
+    description: "Directory where JSON counts and SARIF reports are written"
+    required: false
+    default: "secbox-reports"
+  fail_on_findings:
+    description: "Fail the workflow step when total_findings > 0"
+    required: false
+    default: "false"
+
+outputs:
+  total_findings:
+    description: "Total deterministic findings across Checkov, Trivy, Bandit, and Semgrep"
+    value: ${{ steps.scan.outputs.total_findings }}
+  counts_json:
+    description: "Path to structured *-counts.json output"
+    value: ${{ steps.scan.outputs.counts_json }}
+  sarif_file:
+    description: "Path to generated SARIF 2.1.0 report"
+    value: ${{ steps.scan.outputs.sarif_file }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Build SecBox cyber-toolbox image (if missing)
+      shell: bash
+      run: |
+        if ! docker image inspect cyber-toolbox:latest >/dev/null 2>&1; then
+          docker build -t cyber-toolbox:latest \
+            -f "${{ github.action_path }}/docker/Dockerfile.cyber-toolbox" \
+            "${{ github.action_path }}/docker"
+        fi
+
+    - name: Run deterministic offline DevSecOps scan
+      id: scan
+      shell: bash
+      run: |
+        OUT_DIR="${{ inputs.reports_dir }}"
+        mkdir -p "${OUT_DIR}"
+        python3 "${{ github.action_path }}/runner/static_scan.py" \
+          --workspace "${{ inputs.workspace_path }}" \
+          --out-dir "${OUT_DIR}" \
+          --label "secbox" \
+          --paths "${{ inputs.target_paths }}"
+
+        python3 - <<'PY'
+        import json, os, sys
+        from pathlib import Path
+        action_dir = Path(os.environ["GITHUB_ACTION_PATH"])
+        sys.path.insert(0, str(action_dir / "runner"))
+        from sarif_export import write_sarif
+
+        out_dir = Path("${{ inputs.reports_dir }}")
+        summary = json.loads((out_dir / "secbox-counts.json").read_text(encoding="utf-8"))
+        total = int(summary.get("total_findings", 0))
+        sarif_path = out_dir / "latest.sarif"
+        items = [
+            {
+                "id": f"secbox-{scanner}",
+                "role": scanner,
+                "status": "failed" if count > 0 else "done",
+                "target": "${{ inputs.target_paths }}",
+                "report_path": str(out_dir / f"secbox-{scanner}.json"),
+            }
+            for scanner, count in summary.get("counts", {}).items()
+        ]
+        write_sarif(items, sarif_path)
+
+        gh_out = Path(os.environ["GITHUB_OUTPUT"])
+        with gh_out.open("a", encoding="utf-8") as fh:
+            fh.write(f"total_findings={total}\n")
+            fh.write(f"counts_json={out_dir / 'secbox-counts.json'}\n")
+            fh.write(f"sarif_file={sarif_path}\n")
+
+        md_lines = [
+            "## SecBox Offline DevSecOps Scan",
+            f"- **Total Findings:** `{total}`",
+            "",
+            "| Scanner | Findings |",
+            "| :--- | ---: |",
+        ]
+        for scanner, count in summary.get("counts", {}).items():
+            md_lines.append(f"| `{scanner}` | {count} |")
+        Path(os.environ["GITHUB_STEP_SUMMARY"]).write_text("\n".join(md_lines) + "\n", encoding="utf-8")
+        PY
+
+        TOTAL=$(python3 -c 'import json; print(json.load(open("${{ inputs.reports_dir }}/secbox-counts.json"))["total_findings"])')
+        if [ "${{ inputs.fail_on_findings }}" = "true" ] && [ "${TOTAL}" -gt 0 ]; then
+          echo "::error::SecBox detected ${TOTAL} security finding(s)."
+          exit 1
+        fi

@@ -1,8 +1,16 @@
-name: Pinned Target Repo Security Audit
+name: SecBox DevSecOps Audit & PR Gate
 
 on:
+  pull_request:
+    paths:
+      - ".github/**"
+      - "docker/**"
+      - "rules/**"
+      - "runner/**"
+      - "sandboxes/**"
+      - "action.yml"
   schedule:
-    # Runs nightly at 01:30 UTC on queued GitHub Issues (`secbox-task`) and secbox infra (never labs/)
+    # Runs nightly at 01:30 UTC across queued `secbox-task` issues and core infra (never labs/)
     - cron: "30 1 * * *"
   workflow_dispatch:
     inputs:
@@ -32,7 +40,7 @@ on:
         default: ""
         type: string
       task_prompt:
-        description: "Optional ad-hoc task prompt dispatched from ChatGPT Dot or phone"
+        description: "Optional ad-hoc task prompt dispatched via workflow_dispatch or SecBox Dot"
         required: false
         default: ""
         type: string
@@ -57,7 +65,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Set up Node.js (for Gemini CLI / T3 Code)
+      - name: Set up Node.js (for Gemini CLI)
         uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -70,14 +78,14 @@ jobs:
           docker network create --driver bridge --opt com.docker.network.bridge.enable_icc=false cyber-sandbox-net || true
           docker build -t cyber-toolbox:latest -f docker/Dockerfile.cyber-toolbox docker
 
-      - name: Install Gemini CLI (when GEMINI_API_KEY is configured)
+      - name: Install Gemini CLI (when GEMINI_API_KEY is configured on non-PR runs)
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
-          if [ -n "${GEMINI_API_KEY}" ]; then
+          if [ -n "${GEMINI_API_KEY}" ] && [ "${{ github.event_name }}" != "pull_request" ]; then
             npm install -g @google/gemini-cli
           else
-            echo "GEMINI_API_KEY not set; skipping Gemini CLI install."
+            echo "Skipping Gemini CLI install (PR gate mode or GEMINI_API_KEY unset)."
           fi
 
       - name: Resolve and checkout pinned target workspace
@@ -104,7 +112,6 @@ jobs:
           token = os.environ.get("TARGET_TOKEN", "").strip()
           self_repo = os.environ.get("SELF_REPO", "ritvikindupuri/secbox").strip()
 
-          # Extract target repo only when explicitly given as a github.com URL in prompt.
           if not target_repo and prompt:
               m = re.search(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)", prompt)
               if m:
@@ -127,15 +134,13 @@ jobs:
               effective_repo = target_repo
           else:
               scan_ws = ws
-              # Audit real secbox infrastructure by default; NEVER scan labs/vulnerable-stack/
-              effective_paths = target_paths or "runner,sandboxes,docker,bootstrap,.github"
+              effective_paths = target_paths or "runner,sandboxes,docker,.github,rules"
               effective_repo = self_repo
 
           commit_sha = subprocess.check_output(
               ["git", "-C", str(scan_ws), "rev-parse", "HEAD"], text=True
           ).strip()
 
-          # Prepare scope.yaml (preserve example defaults + allowlist exact scan workspace)
           scope_path = ws / "agents" / "scope.yaml"
           if not scope_path.exists():
               raw_scope = (ws / "agents" / "scope.example.yaml").read_text(encoding="utf-8")
@@ -146,12 +151,11 @@ jobs:
               repos.append(str(scan_ws))
           scope_path.write_text(yaml.safe_dump(scope_data, sort_keys=False), encoding="utf-8")
 
-          # Prepare backlog.yaml
           backlog_path = ws / "tasks" / "backlog.yaml"
           if prompt or is_external:
               effective_prompt = prompt or (
-                  f"Perform a read-only {role} audit of {effective_repo} at pinned commit {commit_sha} "
-                  f"(paths: {effective_paths}) using the baseline outputs in reports/ and in-sandbox checks."
+                  f"Perform a {role} audit of {effective_repo} at pinned commit {commit_sha} "
+                  f"(paths: {effective_paths}) using reports/baseline-counts.json and in-sandbox checks."
               )
               backlog_data = {
                   "tasks": [{
@@ -181,7 +185,7 @@ jobs:
               fh.write(f"IS_EXTERNAL_TARGET={'true' if is_external else 'false'}\n")
           PY
 
-      - name: Run deterministic offline static scans on pinned target
+      - name: Run deterministic Before-Scan (Checkov, Trivy, Bandit, SecBox Semgrep)
         run: |
           mkdir -p reports
           cat > reports/baseline-summary.txt <<EOF
@@ -191,45 +195,13 @@ jobs:
           Scanned Workspace: ${SCAN_WORKSPACE}
           Scanned Paths: ${TARGET_PATHS}
           EOF
+          python3 runner/static_scan.py \
+            --workspace "${SCAN_WORKSPACE}" \
+            --out-dir reports \
+            --label baseline \
+            --paths "${TARGET_PATHS}"
 
-          IFS=',' read -ra RAW_PATHS <<< "${TARGET_PATHS}"
-          DOCKER_PATHS=""
-          CHECKOV_FLAGS=""
-          for raw_p in "${RAW_PATHS[@]}"; do
-            clean_p="$(echo "$raw_p" | xargs)"
-            [ -z "$clean_p" ] && continue
-            [ "$clean_p" = "labs" ] || [[ "$clean_p" == labs/* ]] && continue
-            if [ "$clean_p" = "." ]; then
-              DOCKER_PATHS="/workspace"
-              CHECKOV_FLAGS="-d /workspace"
-              break
-            fi
-            DOCKER_PATHS="${DOCKER_PATHS} /workspace/${clean_p}"
-            CHECKOV_FLAGS="${CHECKOV_FLAGS} -d /workspace/${clean_p}"
-          done
-          DOCKER_PATHS="$(echo "$DOCKER_PATHS" | xargs)"
-          CHECKOV_FLAGS="$(echo "$CHECKOV_FLAGS" | xargs)"
-
-          python3 sandboxes/sandbox_ctl.py run-once --backend docker --network none --workspace "${SCAN_WORKSPACE}" \
-            --cmd "checkov ${CHECKOV_FLAGS} --compact --soft-fail" \
-            > reports/baseline-cloud-sec.txt 2>&1 || true
-
-          for target_dir in ${DOCKER_PATHS}; do
-            echo "=== trivy config ${target_dir} ===" >> reports/baseline-container-sec.txt
-            python3 sandboxes/sandbox_ctl.py run-once --backend docker --network none --workspace "${SCAN_WORKSPACE}" \
-              --cmd "trivy config ${target_dir}" \
-              >> reports/baseline-container-sec.txt 2>&1 || true
-            echo "=== trivy fs (misconfig,secret) ${target_dir} ===" >> reports/baseline-container-sec.txt
-            python3 sandboxes/sandbox_ctl.py run-once --backend docker --network none --workspace "${SCAN_WORKSPACE}" \
-              --cmd "trivy fs --scanners misconfig,secret ${target_dir}" \
-              >> reports/baseline-container-sec.txt 2>&1 || true
-          done
-
-          python3 sandboxes/sandbox_ctl.py run-once --backend docker --network none --workspace "${SCAN_WORKSPACE}" \
-            --cmd "bandit -r ${DOCKER_PATHS}" \
-            > reports/baseline-ai-sec.txt 2>&1 || true
-
-      - name: Run autonomous cyber agent runner
+      - name: Run autonomous remediation with Before/After verification
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-4-hydrogen' }}
@@ -238,12 +210,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           ISSUE_FLAGS=""
-          if [ -z "${{ inputs.task_prompt }}" ] && [ -z "${{ inputs.target_repo }}" ]; then
+          if [ -z "${{ inputs.task_prompt }}" ] && [ -z "${{ inputs.target_repo }}" ] && [ "${{ github.event_name }}" != "pull_request" ]; then
             ISSUE_FLAGS="--from-issues --close-issues"
           fi
 
-          if [ "${{ inputs.dry_run }}" = "true" ] || [ -z "${GEMINI_API_KEY}" ]; then
-            echo "Running in dry-run/SARIF mode (set GEMINI_API_KEY secret to enable live Gemini CLI remediation)."
+          if [ "${{ inputs.dry_run }}" = "true" ] || [ -z "${GEMINI_API_KEY}" ] || [ "${{ github.event_name }}" = "pull_request" ]; then
             python3 runner/overnight_runner.py --dry-run --worktree ${ISSUE_FLAGS}
           else
             git config user.name "secbox-bot"
@@ -252,10 +223,39 @@ jobs:
             if [ "${IS_EXTERNAL_TARGET}" != "true" ]; then
               PR_FLAG="--auto-pr"
             fi
-            python3 runner/overnight_runner.py --agent gemini --worktree ${PR_FLAG} ${ISSUE_FLAGS}
+            python3 runner/overnight_runner.py \
+              --agent gemini \
+              --worktree \
+              --verify-fixes \
+              --before-counts reports/baseline-counts.json \
+              ${PR_FLAG} ${ISSUE_FLAGS}
           fi
 
-      - name: Upload SARIF to GitHub Security (public repos / GHAS)
+      - name: Post deterministic scan summary on Pull Request
+        if: github.event_name == 'pull_request' && hashFiles('reports/baseline-counts.json') != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          COMMENT=$(python3 - <<'PY'
+          import json
+          from pathlib import Path
+          data = json.loads(Path("reports/baseline-counts.json").read_text(encoding="utf-8"))
+          lines = [
+              "### SecBox Offline Sandbox Gate",
+              f"- **Pinned Commit:** `${{ env.TARGET_COMMIT_SHA }}`",
+              f"- **Total Findings:** `{data.get('total_findings', 0)}`",
+              "",
+              "| Scanner | Findings |",
+              "| :--- | ---: |",
+          ]
+          for k, v in data.get("counts", {}).items():
+              lines.append(f"| `{k}` | {v} |")
+          print("\n".join(lines))
+          PY
+          )
+          gh pr comment "${{ github.event.pull_request.number }}" --body "${COMMENT}" || true
+
+      - name: Upload SARIF to GitHub Security
         if: always() && hashFiles('reports/latest.sarif') != ''
         continue-on-error: true
         uses: github/codeql-action/upload-sarif@v3

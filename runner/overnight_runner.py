@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Autonomous overnight cyber task runner ("while you sleep").
+"""Autonomous DevSecOps task and remediation runner.
 
-Reads tasks from tasks/backlog.yaml, validates target authorization against
-agents/scope.yaml, runs each pending task headlessly via Antigravity CLI (`agy`)
-or Gemini CLI (`gemini`), writes Markdown reports, and sends push alerts to
-your phone over Tailscale via ntfy.
+Reads tasks from tasks/backlog.yaml or trusted GitHub Issues (`--from-issues`),
+validates target authorization against agents/scope.yaml, runs Gemini CLI (`gemini`),
+verifies Before/After finding deltas (`--verify-fixes`), opens Draft PRs, and exports
+Markdown + SARIF 2.1.0 reports.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from urllib import request as urllib_request
 import yaml
 
 from sarif_export import write_sarif
+from static_scan import compare_scans, format_comparison_markdown, run_suite
 
 INFRA_DIR = Path(__file__).resolve().parent.parent
 AGENTS_DOC = INFRA_DIR / "agents" / "AGENTS.md"
@@ -255,7 +256,13 @@ def _prepare_worktree(task_id: str) -> tuple[Path, str | None]:
     return wt_path, branch
 
 
-def _maybe_open_draft_pr(wt_path: Path, branch: str | None, task_id: str, role: str) -> str | None:
+def _maybe_open_draft_pr(
+    wt_path: Path,
+    branch: str | None,
+    task_id: str,
+    role: str,
+    verification_md: str = "",
+) -> str | None:
     """Commit worktree edits and open a draft GitHub PR if gh CLI is available."""
     if not branch or shutil.which("gh") is None or shutil.which("git") is None:
         return None
@@ -269,6 +276,9 @@ def _maybe_open_draft_pr(wt_path: Path, branch: str | None, task_id: str, role: 
         check=True,
     )
     subprocess.run(["git", "push", "-u", "origin", branch], cwd=str(wt_path), check=False)
+    pr_body = f"Generated autonomously by `secbox` (`{task_id}`)."
+    if verification_md:
+        pr_body += f"\n\n{verification_md}"
     pr = subprocess.run(
         [
             "gh",
@@ -278,13 +288,22 @@ def _maybe_open_draft_pr(wt_path: Path, branch: str | None, task_id: str, role: 
             "--title",
             f"[{role}] Automated security fix: {task_id}",
             "--body",
-            f"Generated autonomously by `secbox` (`{task_id}`). Review diff and test results before merging.",
+            pr_body,
         ],
         cwd=str(wt_path),
         text=True,
         capture_output=True,
     )
     return pr.stdout.strip() if pr.returncode == 0 else None
+
+
+def _resolve_verify_workspace(target: Any, workdir: Path) -> Path | None:
+    if not target:
+        return None
+    t_path = Path(str(target))
+    if not t_path.exists():
+        return None
+    return workdir if t_path.resolve() == INFRA_DIR.resolve() else t_path.resolve()
 
 
 def run_task(
@@ -294,11 +313,13 @@ def run_task(
     use_worktree: bool = False,
     auto_pr: bool = False,
     agent_override: str | None = None,
+    verify_fixes: bool = False,
+    before_counts: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
-    """Execute one task and return (status, report_markdown)."""
+    """Execute one task, optionally verify Before/After findings, and return (status, markdown)."""
     task_id = str(task.get("id", "unnamed-task"))
     role = str(task.get("role", "unspecified"))
-    agent = agent_override or str(task.get("agent", os.environ.get("DEFAULT_AGENT", "agy")))
+    agent = agent_override or str(task.get("agent", os.environ.get("DEFAULT_AGENT", "gemini")))
     prompt = build_prompt(task)
     cmd = build_agent_command(agent, prompt)
 
@@ -309,6 +330,16 @@ def run_task(
         return "failed", f"# {task_id} (Failed)\n\nCLI binary `{cmd[0]}` not found in PATH.\n"
 
     workdir, branch = _prepare_worktree(task_id) if use_worktree else (INFRA_DIR, None)
+    verify_ws = _resolve_verify_workspace(task.get("target"), workdir) if verify_fixes else None
+    pre_scan = before_counts
+    if verify_ws and pre_scan is None:
+        pre_scan = run_suite(
+            verify_ws,
+            REPORTS_DIR,
+            label=f"{task_id}-before",
+            target_paths=str(task.get("target_paths", "")),
+        )
+
     proc = subprocess.run(
         cmd,
         cwd=str(workdir),
@@ -317,7 +348,25 @@ def run_task(
         timeout=timeout_sec,
     )
     status = "done" if proc.returncode == 0 else "failed"
-    pr_url = _maybe_open_draft_pr(workdir, branch, task_id, role) if (auto_pr and status == "done") else None
+
+    verification_md = ""
+    if status == "done" and verify_ws and pre_scan is not None:
+        post_scan = run_suite(
+            verify_ws,
+            REPORTS_DIR,
+            label=f"{task_id}-after",
+            target_paths=str(task.get("target_paths", "")),
+        )
+        comp = compare_scans(pre_scan, post_scan)
+        verification_md = format_comparison_markdown(comp)
+        if comp["verdict"] == "REGRESSION":
+            status = "regression"
+
+    pr_url = (
+        _maybe_open_draft_pr(workdir, branch, task_id, role, verification_md)
+        if (auto_pr and status == "done")
+        else None
+    )
     body = (
         f"# Task Report: {task_id}\n"
         f"- **Role:** `{role}`\n"
@@ -327,6 +376,7 @@ def run_task(
         f"- **Status:** `{status}` (exit={proc.returncode})\n"
         f"- **Timestamp:** `{datetime.now(timezone.utc).isoformat()}`\n"
         + (f"- **Draft PR:** {pr_url}\n" if pr_url else "")
+        + (f"\n{verification_md}\n" if verification_md else "")
         + f"\n## Output\n\n{proc.stdout.strip()}\n"
     )
     if proc.stderr.strip():
@@ -344,9 +394,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--agent", default=None, choices=["agy", "gemini"], help="Override agent CLI for all tasks")
     parser.add_argument("--from-issues", action="store_true", help="Also load open `secbox-task` GitHub Issues")
     parser.add_argument("--close-issues", action="store_true", help="Comment and close completed `secbox-task` issues")
+    parser.add_argument("--verify-fixes", action="store_true", help="Re-run offline scanners after remediation to verify delta")
+    parser.add_argument("--before-counts", type=Path, default=None, help="Pre-computed *-counts.json from static_scan.py")
     parser.add_argument("--github-repo", default=os.environ.get("GITHUB_REPOSITORY", ""), help="owner/repo for issue queue")
     parser.add_argument("--max-tasks", type=int, default=int(os.environ.get("MAX_TASKS_PER_RUN", "5")))
     args = parser.parse_args(argv)
+
+    before_counts_data: dict[str, Any] | None = None
+    if args.before_counts and args.before_counts.exists():
+        before_counts_data = json.loads(args.before_counts.read_text(encoding="utf-8"))
 
     backlog_path = args.backlog if args.backlog.exists() else INFRA_DIR / "tasks" / "backlog.example.yaml"
     scope_path = args.scope if args.scope.exists() else INFRA_DIR / "agents" / "scope.example.yaml"
@@ -393,6 +449,8 @@ def main(argv: list[str] | None = None) -> int:
                 use_worktree=args.worktree,
                 auto_pr=args.auto_pr,
                 agent_override=args.agent,
+                verify_fixes=args.verify_fixes,
+                before_counts=before_counts_data,
             )
         except subprocess.TimeoutExpired:
             status = "timeout"
