@@ -58,12 +58,14 @@ Instead of dumping raw scanner noise, AegisOps pairs frontier coding and securit
 
 ### Step-by-Step Architecture Flow
 
-1. **Operator & Automated Triggers:** You trigger an audit or review diffs from your phone/laptop (or let **GitHub Actions** / a nightly timer fire automatically at `01:30 UTC`).
-2. **Zero-Trust Access Layer:** When connecting to a private host or Codespace, **Tailscale Mesh** (or an optional **Cloudflare Tunnel**) routes encrypted HTTPS traffic straight to the control plane without exposing public ports.
-3. **Control Plane, Scope Gate & Agent Dispatch:** **T3 Code** manages agent workspaces and Git worktrees, the **Scope Gate** verifies the target against `scope.yaml`, and **Claude Code** / **Antigravity** select the matching cyber persona (`cloud-sec`, `container-sec`, `ai-sec`, `red-team`, `blue-team`, `purple-team`) and dispatch tool calls to **Isolated Execution Sandboxes** (hardened **Docker Cyber Toolbox**, **KVM MicroVMs** via Incus/Boat/E2B, or the **Benchmark Lab**).
-4. **Zero-Idle Burst Compute (Optional):** Heavy workloads or GPU-accelerated tasks burst on demand to **Modal** (free starter credits) from the **OCI Always Free / WSL2 Host**, incurring zero idle cost.
-5. **Artifacts, PRs & SARIF Export:** Results flow out of the sandboxes into structured Markdown reports, **SARIF 2.1.0** findings (ingested by GitHub Security), isolated **Draft Fix PRs**, and **ntfy** notifications.
-6. **Mobile Notification Loop:** **ntfy** pushes completion summaries and any scope-blocked warnings straight to your phone so you wake up ready to review and merge fixes.
+1. **Operator & Remote Access:** Operators interact from a phone or browser through **ChatGPT (`CyberOps Dot`)**, **GitHub Actions / Mobile**, **Tailscale Mesh VPN**, or **Cloudflare Zero-Trust**.
+2. **Target Ingestion:** Authorized repositories, cloud IaC manifests, and the built-in **Benchmark Lab** enter the policy and task store.
+3. **Control Plane Routing:** Incoming triggers flow into **T3 Code** and the **Autonomous Runner**, initializing isolated Git worktrees per task.
+4. **Scope Gate Verification:** Every target IP, CIDR, domain, or repo path is validated against `agents/scope.yaml` before any scan or agent execution is allowed.
+5. **Agent & Persona Dispatch:** The orchestrator dispatches **Claude Code** or **Antigravity** paired with the right specialist persona (`cloud-sec`, `container-sec`, `ai-sec`, `red-team`, `blue-team`, `purple-team`).
+6. **Isolated Execution & Burst:** Security tools execute inside hardened **Docker** containers, **KVM MicroVMs** (Incus/Boat), or zero-idle **Modal** GPU burst compute.
+7. **SARIF, Reports & Draft PRs:** Verified findings and remediations export to **SARIF 2.1.0**, Markdown audit summaries, and isolated **Draft Fix Pull Requests**.
+8. **Mobile Notification Loop:** **ntfy** and GitHub push completion reports and any blocked-scope warnings directly back to the operator's phone.
 
 For full isolation guarantees, filesystem layout, and protocol details, see [docs/TECHNICAL_DOCUMENTATION.md](docs/TECHNICAL_DOCUMENTATION.md).
 
