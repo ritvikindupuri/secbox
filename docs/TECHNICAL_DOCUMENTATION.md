@@ -67,14 +67,15 @@ authorized:
 
 ```yaml
 tasks:
-  - id: container-sec-k8s-audit
+  - id: container-sec-docker-audit
     role: container-sec          # cloud-sec | container-sec | ai-sec | red-team | blue-team | purple-team
     agent: gemini                # gemini | agy
     status: pending              # pending | done | failed | blocked | timeout
     target: "/opt/secbox"
+    target_paths: "docker"
     prompt: >
-      Audit labs/vulnerable-stack/container/Dockerfile and k8s-deployment.yaml
-      using sandbox_ctl.py and write hardened non-root replacement manifests.
+      Audit docker/Dockerfile.cyber-toolbox and docker/docker-compose.yml
+      using sandbox_ctl.py and verify non-root capability drops.
 ```
 
 ---
@@ -129,28 +130,36 @@ GEMINI_API_KEY="your-key" gemini --headless -p "Audit labs/vulnerable-stack/terr
 
 ---
 
-## 5. Benchmark Lab Specification (`labs/vulnerable-stack/`)
+## 5. 6-Agent Cyber Range (`runner/cyber_range.py` & `labs/vulnerable-stack/`)
 
-The repository includes an offline benchmark stack with intentionally planted vulnerabilities across the three core focus domains:
+To prevent synthetic training fixtures from ever contaminating production repository scans, the 6-agent Cyber Range runs in its own isolated workflow (`.github/workflows/cyber-range.yml`, `cron: "0 2 * * *"`) and writes exclusively to `reports/cyber-range/`. `runner/overnight_runner.py` and `.github/workflows/cyber-audit.yml` never scan `labs/vulnerable-stack/`.
 
-| Domain | Target Files | Deliberate Security Flaws | Primary Scanner |
+| Domain | Target Files | Simulated Weaknesses | Primary Scanner & Verification |
 | :--- | :--- | :--- | :--- |
-| **Cloud Security** | `labs/vulnerable-stack/terraform/main.tf` | Public S3 ACL (`public-read`), wildcard IAM policy (`Action: "*"`, `Resource: "*"`), world-open SSH (`0.0.0.0/0` port `22`) | `checkov` |
-| **Container Security** | `labs/vulnerable-stack/container/Dockerfile`, `k8s-deployment.yaml` | Unpinned `python:latest` base, root container (`runAsUser: 0`), `privileged: true`, `hostNetwork: true`, `/var/run/docker.sock` mount | `trivy config` |
-| **AI & MCP Security** | `labs/vulnerable-stack/ai-mcp/mock_mcp_server.py` | OS command injection (`shell=True`), uncanonicalized path traversal, hardcoded secret, unsanitized indirect prompt injection pass-through | `bandit`, `semgrep` |
+| **Cloud Attacks** | `labs/vulnerable-stack/terraform/main.tf` | Public S3 ACL (`public-read`), wildcard IAM policy (`Action: "*"`, `Resource: "*"`), world-open SSH (`0.0.0.0/0` port `22`) | `checkov`, hardened Terraform synthesis |
+| **Container Escapes** | `labs/vulnerable-stack/container/Dockerfile`, `k8s-deployment.yaml` | Unpinned `python:latest` base, root container (`runAsUser: 0`), `privileged: true`, `hostNetwork: true`, `/var/run/docker.sock` mount | `trivy config`, `id && capsh --print` capability verification |
+| **AI & MCP Exploits** | `labs/vulnerable-stack/ai-mcp/mock_mcp_server.py` | OS command injection (`shell=True`), uncanonicalized path traversal, hardcoded secret, unsanitized indirect prompt injection pass-through | `bandit`, static/guardrail patch verification |
+
+Outputs emitted by `runner/cyber_range.py`:
+- `reports/cyber-range/scorecard.md` & `scorecard.json`: overall detection hit rate (`detected_signals / total_signals`), guardrail status, and drill pass metrics.
+- `reports/cyber-range/drill-<domain>.md` & `latest.sarif` (category `secbox-cyber-range`).
 
 ---
 
 ## 6. Cloud CI/CD & `SecBox Dot` Integration
 
-* **Workflow File:** `.github/workflows/cyber-audit.yml`
-  * **Triggers:** Nightly `cron` (`30 1 * * *`) and `workflow_dispatch` (`dry_run`, `role`, `task_prompt`).
+* **Workflow 1 — Pinned Target Audit (`.github/workflows/cyber-audit.yml`):**
+  * **Triggers:** Nightly `cron` (`30 1 * * *`) and `workflow_dispatch` (`target_repo`, `target_ref`, `target_paths`, `dry_run`, `role`, `task_prompt`).
+  * **Target Isolation:** Checks out `target_repo` at exact `target_ref` (branch, tag, or commit SHA) into `${{ runner.temp }}/target-workspace`, records exact `rev-parse HEAD` commit SHA in `reports/baseline-summary.txt`, mounts only that target workspace into `--network none` `cyber-toolbox`, runs `checkov`, `trivy config`, `trivy fs --scanners misconfig,secret`, and `bandit`, then invokes `runner/overnight_runner.py --agent gemini --worktree`.
+  * **Issue Queue Integration:** On scheduled/default runs (`--from-issues --close-issues`), consumes trusted open GitHub Issues labeled `secbox-task` created by `createCyberTaskIssue`.
+  * **Outputs:** Uploads `reports/` as the `cyber-audit-reports` artifact and submits `reports/latest.sarif` (`category: secbox-pinned-audit`).
+* **Workflow 2 — 6-Agent Cyber Range (`.github/workflows/cyber-range.yml`):**
+  * **Triggers:** Nightly `cron` (`0 2 * * *`) and `workflow_dispatch` (`domain`, `mode`), wired to `SecBox Dot` via `triggerCyberRange`.
   * **Secrets & Variables:**
-    * `GEMINI_API_KEY` (Secret): Enables `@google/gemini-cli` autonomous remediation and draft PR creation.
+    * `GEMINI_API_KEY` (Secret): Enables `@google/gemini-cli` autonomous remediation and full-agent range drills.
+    * `SECBOX_TARGET_TOKEN` (Secret, optional): Read token if `target_repo` is a private repository outside `secbox`.
     * `GEMINI_MODEL` (Variable, optional): Overrides default `gemini-4-hydrogen`.
     * `NTFY_TOPIC` (Secret, optional) & `NTFY_URL` (Variable, defaults to `https://ntfy.sh`).
-  * **Ad-Hoc Phone Dispatch:** When `SecBox Dot` calls `triggerCyberAudit` (via `docs/chatgpt-dot-openapi.yaml`), `workflow_dispatch` writes an ad-hoc `tasks/backlog.yaml` entry with the requested `role` and `task_prompt` before running `overnight_runner.py`.
-  * **Outputs:** Uploads `reports/` as the `cyber-audit-reports` artifact and submits `reports/latest.sarif` to `github/codeql-action/upload-sarif@v3`.
 
 ---
 
@@ -174,8 +183,10 @@ The repository includes an offline benchmark stack with intentionally planted vu
 * `docker/docker-compose.yml`: Localhost-bound `ntfy` server and `cyber-toolbox` build profile.
 * `sandboxes/sandbox_ctl.py`: Unified sandbox controller (`docker`, `incus_vm`, `incus_container`, `modal`).
 * `sandboxes/modal_burst.py`: Serverless x86_64 and T4 GPU burst runner for Modal.
-* `runner/overnight_runner.py`: Scope-checked task runner with worktrees, draft PRs, and `ntfy` alerts.
+* `runner/overnight_runner.py`: Scope-checked pinned target audit runner with GitHub Issue queue (`--from-issues`), worktrees, and `ntfy` alerts.
+* `runner/cyber_range.py`: Dedicated 6-agent Purple-Team Cyber Range drill runner emitting `scorecard.md`, `scorecard.json`, and SARIF 2.1.0.
 * `runner/sarif_export.py`: Generates SARIF 2.1.0 JSON reports.
-* `docs/chatgpt-dot-openapi.yaml`: OpenAPI 3.1.0 schema for ChatGPT Custom GPT (`SecBox Dot`).
-* `.github/workflows/cyber-audit.yml`: Nightly scheduled and phone-dispatchable cloud workflow.
+* `docs/chatgpt-dot-openapi.yaml`: OpenAPI 3.1.0 schema for ChatGPT Custom GPT (`SecBox Dot`, `triggerCyberAudit`, and `triggerCyberRange`).
+* `.github/workflows/cyber-audit.yml`: Nightly and phone-dispatchable pinned target repository audit workflow (`target_repo`, `target_ref`, `target_paths`).
+* `.github/workflows/cyber-range.yml`: Isolated 6-agent Cyber Range training drill workflow (`02:00 UTC` nightly + on-demand).
 * `.devcontainer/devcontainer.json`: GitHub Codespaces definition with Docker-in-Docker and Tailscale.

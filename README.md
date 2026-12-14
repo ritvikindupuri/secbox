@@ -49,8 +49,8 @@ Traditional security scanners leave teams buried in thousands of raw alerts with
 * **Phone-First Control (`SecBox Dot`):**
   Kick off audits, check live run status, review open pull requests, and receive morning briefings directly from the ChatGPT mobile app without needing a VPN.
 
-* **Built-In Practice & Benchmark Lab:**
-  Includes intentionally flawed Cloud, Container, and AI tool targets so you can safely test workflows offline before pointing SecBox at real projects.
+* **Built-In 6-Agent Cyber Range (Separated From Real Audits):**
+  Dedicated nightly (`02:00 UTC`) Purple-Team attack-and-defense drills continuously test Cloud, Container, and AI security detections against intentionally vulnerable targets and output a detection scorecard. Real repository audits run in an isolated workspace and never scan demo lab files.
 
 ---
 
@@ -64,7 +64,7 @@ Traditional security scanners leave teams buried in thousands of raw alerts with
 
 1. **Trigger From Your Phone or Schedule (`1`):** A workflow begins either on a nightly timer (`01:30 UTC`) or when you send a request from your phone or browser. You can message **`SecBox Dot`** in ChatGPT, tap **Run workflow** in GitHub Mobile, open a **Codespace**, or connect directly over **Tailscale** or **Cloudflare Zero-Trust**. Because these channels either send outbound API triggers or travel inside encrypted tunnels, you never have to open public SSH or web ports to the internet.
 
-2. **Target & Policy Loading (`2`):** The target you want checked (a repository folder, cloud manifest, container setup, authorized staging domain, or the built-in `labs/vulnerable-stack/` benchmark targets) is placed into the **Task Backlog** alongside your explicit allowlist policy (`agents/scope.yaml`).
+2. **Target & Policy Loading (`2`):** The target you want checked (an external repository checked out at a pinned branch or commit SHA via `target_repo` and `target_ref`, a specific subfolder via `target_paths`, or queued `secbox-task` GitHub Issues) is loaded alongside your explicit allowlist policy (`agents/scope.yaml`). Simulated training drills run separately in the dedicated Cyber Range workflow (`cyber-range.yml`) and never mix into real repo audits.
 
 3. **Control Plane Routing & Branch Isolation (`3`):** Every request enters the Control Plane, where either the **Autonomous Runner** (for unattended cloud or nightly runs) or **T3 Code** (for live interactive sessions) takes over. Before any AI agent reads or edits files, the Control Plane creates an isolated Git worktree and branch for that specific task so multiple agents can work simultaneously without overwriting `main` or stepping on each other.
 
@@ -135,7 +135,14 @@ Choose the deployment path that fits your workflow. All options work on free tie
      * `GEMINI_API_KEY`: Paste your Google AI Studio key (uses `gemini-4-hydrogen` by default; optionally add a repository variable `GEMINI_MODEL` to override).
      * `NTFY_TOPIC`: Any unique private topic name (for example, `secbox-alerts-9482`) for phone push notifications.
 
-5. **Done:** `.github/workflows/cyber-audit.yml` runs nightly at `01:30 UTC` and can be triggered anytime from your phone.
+5. **Done:** Two separated cloud workflows are now active:
+   * **Pinned Target Repo Audits (`cyber-audit.yml`):** Runs nightly at `01:30 UTC` on queued `secbox-task` GitHub Issues and infrastructure files (never `labs/`), or runs anytime from your phone against a pinned `target_repo` and commit SHA (`target_ref`).
+   * **6-Agent Cyber Range (`cyber-range.yml`):** Runs nightly at `02:00 UTC` (or on demand) to drill all 6 agents on simulated Cloud, Container, and AI/MCP attacks and output a scored detection report (`reports/cyber-range/scorecard.md`).
+
+### What the Overnight Pipelines Run and Find by Default
+
+* **Overnight Repo Audit (`01:30 UTC`):** Consumes trusted open GitHub Issues labeled `secbox-task` (queued via `SecBox Dot`) plus infrastructure self-checks (`runner/`, `sandboxes/`, `docker/`, `bootstrap/`, `.github/`), scanning for IAM/CI permission risks (`checkov`), container/secret misconfigs (`trivy config`, `trivy fs`), and unsafe Python/agent patterns (`bandit`). Outputs go to `reports/baseline-*.txt`, `reports/<task-id>.md`, `reports/latest.sarif`, and draft PRs.
+* **Overnight Cyber Range (`02:00 UTC`):** Trains and validates the 6 agents offline against `labs/vulnerable-stack/` (public S3 ACLs, wildcard IAM `*`, open SSH `0.0.0.0/0`, privileged/root containers with `docker.sock`, OS command injection, hardcoded secrets, and prompt injection) and verifies sandbox capability drops (`uid=1001`, `--cap-drop=ALL`), publishing `reports/cyber-range/scorecard.md` and `scorecard.json`.
 
 ---
 
@@ -205,11 +212,12 @@ You are SecBox Dot, my remote security operations assistant for `ritvikindupuri/
 Follow these rules on every request:
 1. Specialists available: `cloud-sec` (Terraform/IAM), `container-sec` (Docker/K8s/images), `ai-sec` (MCP/LLM safety), `red-team` (authorized recon/simulations), `blue-team` (detections/logs/containment), and `purple-team` (control & guardrail verification).
 2. Security guardrail: Never dispatch active scans against unauthorized external targets; everything must comply with `agents/scope.yaml`.
-3. When I ask for an audit in plain English, infer the best `role`, build a complete `task_prompt` (telling the runner to run inside the hardened Docker sandbox, use `--network none` for static/AI/offline checks, clone external public repos if needed, and output Markdown + SARIF/PRs), and call `triggerCyberAudit` immediately.
-4. If I ask you to pick one of my repos or don't name a target, call `listUserRepos` (skip `secbox` unless I mention it) and `getRepoContents` first to find the best matching public repo, tell me which one you picked, and dispatch `triggerCyberAudit`.
-5. When I ask how runs are going, call `listAuditRuns` and summarize status, conclusions, and links concisely.
-6. When I ask about fixes or PRs, call `listAgentPullRequests` and summarize open PR titles, changed files, and risk level for quick phone review.
-7. When I ask to save or queue a task for tonight, call `createCyberTaskIssue` to log it as a GitHub Issue.
+3. When I ask to audit a repository or path in plain English, infer the best `role`, ALWAYS populate `target_repo` (exact `owner/repo`), `target_ref` (if I ask to pin a commit or branch, call `listRepoCommits` first to fetch the exact SHA), optional `target_paths`, and `task_prompt`, then call `triggerCyberAudit` immediately.
+4. If I ask you to pick one of my repos or don't name a target, call `listUserRepos` (skip `secbox` unless I mention it), `getRepoContents`, and `listRepoCommits` first to choose the repo and latest commit SHA, tell me which repo and commit you pinned, and dispatch `triggerCyberAudit` with `target_repo` and `target_ref`.
+5. When I ask to run or test the 6-agent attack training drills (Cloud, Container, or AI Cyber Range), call `triggerCyberRange` with `domain` (`all`, `cloud`, `container`, or `ai`) and report results concisely.
+6. When I ask how runs are going, call `listAuditRuns` and summarize status, conclusions, and links concisely (distinguishing repo audits from Cyber Range drills).
+7. When I ask about fixes or PRs, call `listAgentPullRequests` and summarize open PR titles, changed files, and risk level for quick phone review.
+8. When I ask to save or queue a task for tonight's run, call `createCyberTaskIssue` with label `secbox-task` and include `role:`, `target_repo:`, `target_ref:`, and `target_paths:` lines in the issue body so `overnight_runner.py --from-issues` executes it automatically at 01:30 UTC.
 
 Reply with "SecBox Dot online" and keep replies concise and phone-friendly.
 ```
@@ -222,11 +230,11 @@ Once **`SecBox Dot`** is configured and initialized in your ChatGPT mobile or we
 
 ### How Much Context Do You Need to Give `Dot`?
 
-Because your setup message already pins the `ritvikindupuri/secbox` repository and `cyber-audit.yml` workflow:
+Because your setup message already pins the `ritvikindupuri/secbox` repository and both workflows (`cyber-audit.yml` and `cyber-range.yml`):
 
-* **No extra context is needed** to check run status, list open pull requests, or audit files already inside `secbox` (such as `labs/vulnerable-stack/`).
+* **No extra context is needed** to check run status, list open pull requests, trigger a 6-agent Cyber Range training drill, or audit `secbox` infrastructure files.
 * **You must name the exact target and reachability** whenever you want an agent to work on something outside `secbox`:
-  * **Another GitHub repo (`cloud-sec`, `container-sec`, `ai-sec`):** include the repo URL or `<owner>/<repo>` (and list it in `agents/scope.yaml`). For private repos or live cloud account audits, read-only tokens or cloud credentials must also exist in GitHub Secrets.
+  * **Another GitHub repo (`cloud-sec`, `container-sec`, `ai-sec`):** include the repo URL or `<owner>/<repo>` (plus optional branch/commit SHA if you want `Dot` to pin `target_ref` and optional subfolder `target_paths`). GitHub Actions checks out only that pinned target workspace and runs offline deterministic scanners directly against it without scanning demo lab files.
   * **A container or image (`container-sec`, `purple-team`):** include a public registry image and tag (for example, `nginx:1.25` or `ghcr.io/org/app:latest`), or point to a `Dockerfile` inside a GitHub repository so the runner can build it. SecBox in GitHub Actions cannot reach containers running strictly locally on your laptop unless you push the image or its `Dockerfile` to GitHub.
   * **An authorized network or domain (`red-team`):** include the exact domain or CIDR and add it to `agents/scope.yaml`. In GitHub Actions cloud mode, targets must be publicly reachable over the internet; private LAN or tailnet targets (`10.0.0.0/8`, `*.internal.lab`) require a self-hosted Option B node inside that network.
   * **Logs, PCAPs, or specific files (`blue-team`, `ai-sec`, `cloud-sec`):** name the exact file or folder path inside the repo (for example, `infra/terraform/`, `logs/alerts.json`, or `captures/sample.pcap`).
@@ -234,9 +242,9 @@ Because your setup message already pins the `ritvikindupuri/secbox` repository a
 ### What Happens Behind the Scenes
 
 1. **You text or speak to `SecBox Dot` on your phone** with the target and goal.
-2. **`Dot` dispatches the job and finishes in ~2 seconds:** ChatGPT does **not** run scanners or Docker inside ChatGPT's own sandbox and does **not** stay open burning your ChatGPT usage. `Dot` simply passes your `role` and `task_prompt` to GitHub Actions (`cyber-audit.yml`).
-3. **GitHub's cloud runs the Docker containers and Gemini CLI:** GitHub spins up a fresh cloud Ubuntu VM, launches the isolated **`cyber-toolbox` Docker container**, runs the security tools and **Gemini CLI**, opens a draft PR with fixes, and tears down the VM automatically.
-4. **You review results on your phone:** Ask `Dot` for status or PR summaries anytime, or wait for `ntfy` and GitHub Mobile alerts.
+2. **`Dot` dispatches the job and finishes in ~2 seconds:** ChatGPT does **not** run scanners or Docker inside ChatGPT's own sandbox and does **not** stay open burning your ChatGPT usage. `Dot` simply passes `target_repo`, pinned `target_ref`, `role`, and `task_prompt` to `cyber-audit.yml` (or `domain` to `cyber-range.yml`).
+3. **GitHub's cloud isolates the exact target in Docker:** For repo audits, GitHub checks out only your pinned `target_repo` commit into a clean workspace, runs static tools (`checkov`, `trivy`, `bandit`) and **Gemini CLI** inside `cyber-toolbox` with `--network none`, writes Markdown + SARIF reports, and tears down the VM.
+4. **You review results on your phone:** Ask `Dot` for status, Cyber Range detection scorecards, or PR summaries anytime, or wait for `ntfy` and GitHub Mobile alerts.
 
 ---
 
@@ -291,21 +299,28 @@ No extra context needed (`Dot` already knows `secbox`):
 
 ---
 
-### 4. Queue Overnight Tasks
+### 4. Run 6-Agent Cyber Range Training Drills
 
-* **Cloud Audit Later:** *"Queue a cloud security audit on `<REPO_OR_FOLDER>` for tonight."*
-* **Detection Task Later:** *"Log a Blue Team task to add `<RULE_TYPE>` detections for `<WORKLOAD_NAME>`."*
+* **Full 6-Agent Purple-Team Drill:** *"Run the 6-agent Cyber Range across all Cloud, Container, and AI scenarios and report the detection scorecard."*
+* **Domain-Specific Drill:** *"Run a `<cloud | container | ai>` Cyber Range drill to test our detection rules and sandbox guardrails."*
 
 ---
 
-### 5. Offline Isolation, MicroVMs & GPU Bursts
+### 5. Queue Overnight Tasks
+
+* **Cloud Audit Later:** *"Queue a cloud security audit on `<REPO>` (pinned to `<COMMIT_OR_BRANCH>`) for tonight's 01:30 UTC run."*
+* **Detection Task Later:** *"Log a Blue Team `secbox-task` for `<WORKLOAD_NAME>` tonight."*
+
+---
+
+### 6. Offline Isolation, MicroVMs & GPU Bursts
 
 * **Strict Offline Run:** *"Run a `<ROLE>` audit on `<TARGET_PATH>` completely offline with no network access."*
 * **KVM MicroVMs & Modal GPU (Self-Hosted / VPS Only):** *"Queue a task to run `<SAMPLE_OR_JOB>` in a KVM MicroVM (or on Modal with a `<GPU_TYPE>` GPU) on my self-hosted node."*
 
 ---
 
-### 6. Morning Briefings & Scope Checks
+### 7. Morning Briefings & Scope Checks
 
 * **Check Scope:** *"Is `<DOMAIN_CIDR_OR_REPO>` allowed in our scope right now?"*
 * **Morning Summary:** *"Give me a quick morning summary of what ran overnight, what got blocked, and which PRs I should review first."*

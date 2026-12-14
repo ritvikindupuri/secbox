@@ -1,0 +1,99 @@
+name: Nightly 6-Agent Cyber Range
+
+on:
+  schedule:
+    # Runs nightly at 02:00 UTC for continuous Purple-Team attack-vs-defense training drills
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+    inputs:
+      domain:
+        description: "Attack drill domain (all, cloud, container, ai)"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - cloud
+          - container
+          - ai
+      mode:
+        description: "Drill mode (full-agent-drill or deterministic-only)"
+        required: false
+        default: "full-agent-drill"
+        type: choice
+        options:
+          - full-agent-drill
+          - deterministic-only
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  cyber-range:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout SecBox cyber range
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js (for Gemini CLI)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Python dependencies
+        run: python -m pip install --upgrade pip pyyaml requests
+
+      - name: Build hardened cyber-toolbox container
+        run: |
+          docker network create --driver bridge --opt com.docker.network.bridge.enable_icc=false cyber-sandbox-net || true
+          docker build -t cyber-toolbox:latest -f docker/Dockerfile.cyber-toolbox docker
+
+      - name: Install Gemini CLI (when GEMINI_API_KEY is configured)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -n "${GEMINI_API_KEY}" ] && [ "${{ inputs.mode }}" != "deterministic-only" ]; then
+            npm install -g @google/gemini-cli
+          else
+            echo "Running deterministic cyber range drills only."
+          fi
+
+      - name: Run 6-Agent Purple-Team Cyber Range drills
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-4-hydrogen' }}
+          NTFY_URL: ${{ vars.NTFY_URL || 'https://ntfy.sh' }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC || '' }}
+        run: |
+          MODE="${{ inputs.mode || 'full-agent-drill' }}"
+          if [ -z "${GEMINI_API_KEY}" ]; then
+            MODE="deterministic-only"
+          fi
+          python3 runner/cyber_range.py \
+            --domain "${{ inputs.domain || 'all' }}" \
+            --mode "${MODE}" \
+            --agent gemini
+
+      - name: Upload Cyber Range SARIF
+        if: always() && hashFiles('reports/cyber-range/latest.sarif') != ''
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: reports/cyber-range/latest.sarif
+          category: secbox-cyber-range
+
+      - name: Upload Cyber Range scorecards and patches
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cyber-range-reports
+          path: reports/cyber-range/
+          retention-days: 30

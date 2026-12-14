@@ -7,6 +7,6 @@ Type=oneshot
 User=__AGENT_USER__
 WorkingDirectory=__INFRA_DIR__
 EnvironmentFile=-__INFRA_DIR__/.env
-ExecStart=/usr/bin/python3 __INFRA_DIR__/runner/overnight_runner.py --worktree
+ExecStart=/usr/bin/python3 __INFRA_DIR__/runner/overnight_runner.py --agent gemini --worktree --from-issues
 StandardOutput=journal
 StandardError=journal

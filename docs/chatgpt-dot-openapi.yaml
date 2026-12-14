@@ -47,12 +47,64 @@ paths:
                     role:
                       type: string
                       description: Specialist persona (cloud-sec, container-sec, ai-sec, red-team, blue-team, purple-team)
+                    target_repo:
+                      type: string
+                      description: Target GitHub repository in owner/repo format (for example, ritvikindupuri/AssumeBound)
+                    target_ref:
+                      type: string
+                      description: Optional branch, tag, or exact commit SHA to pin for target_repo
+                    target_paths:
+                      type: string
+                      description: Optional comma-separated paths inside target_repo to scan (defaults to entire repository)
                     task_prompt:
                       type: string
                       description: Ad-hoc security audit or remediation prompt
       responses:
         "204":
           description: Workflow run queued
+  /repos/{owner}/{repo}/actions/workflows/cyber-range.yml/dispatches:
+    post:
+      operationId: triggerCyberRange
+      summary: Trigger a 6-agent Purple-Team Cyber Range training drill
+      parameters:
+        - name: owner
+          in: path
+          required: true
+          schema:
+            type: string
+            default: ritvikindupuri
+        - name: repo
+          in: path
+          required: true
+          schema:
+            type: string
+            default: secbox
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - ref
+              properties:
+                ref:
+                  type: string
+                  default: main
+                inputs:
+                  type: object
+                  properties:
+                    domain:
+                      type: string
+                      description: Attack drill domain (all, cloud, container, ai)
+                      default: all
+                    mode:
+                      type: string
+                      description: Drill mode (full-agent-drill or deterministic-only)
+                      default: full-agent-drill
+      responses:
+        "204":
+          description: Cyber range drill queued
   /repos/{owner}/{repo}/actions/runs:
     get:
       operationId: listAuditRuns
@@ -135,9 +187,45 @@ paths:
                   type: string
                 body:
                   type: string
+                labels:
+                  type: array
+                  items:
+                    type: string
+                  default:
+                    - secbox-task
       responses:
         "201":
           description: Issue created
+  /repos/{owner}/{repo}/commits:
+    get:
+      operationId: listRepoCommits
+      summary: List recent commits on a repository or branch so a specific SHA can be pinned
+      parameters:
+        - name: owner
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: repo
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: sha
+          in: query
+          required: false
+          description: Branch name, tag, or commit SHA to list commits from
+          schema:
+            type: string
+        - name: per_page
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 5
+      responses:
+        "200":
+          description: Recent commits with exact SHAs
   /user/repos:
     get:
       operationId: listUserRepos

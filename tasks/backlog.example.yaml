@@ -1,40 +1,43 @@
 # Copy to tasks/backlog.yaml to queue tasks for the autonomous overnight runner.
 tasks:
-  - id: cloud-sec-terraform-audit
+  - id: cloud-sec-workflows-audit
     role: cloud-sec
-    agent: agy
+    agent: gemini
     status: pending
     target: "/opt/secbox"
+    target_paths: ".github,bootstrap"
     prompt: >
-      Audit labs/vulnerable-stack/terraform/main.tf inside the sandbox using
-      `sandboxes/sandbox_ctl.py run-once --backend docker --workspace . --cmd "checkov -d /workspace/labs/vulnerable-stack/terraform"`
-      and propose least-privilege IAM, private S3, and restricted SSH fixes.
+      Audit .github/workflows/cyber-audit.yml and bootstrap/ inside the sandbox using
+      `sandboxes/sandbox_ctl.py run-once --backend docker --network none --workspace . --cmd "checkov -d /workspace/.github --compact --soft-fail"`
+      and verify least-privilege CI/CD token permissions and host hardening.
 
-  - id: container-sec-k8s-audit
+  - id: container-sec-docker-audit
     role: container-sec
-    agent: agy
+    agent: gemini
     status: pending
     target: "/opt/secbox"
+    target_paths: "docker"
     prompt: >
-      Audit labs/vulnerable-stack/container/Dockerfile and k8s-deployment.yaml using
-      `sandboxes/sandbox_ctl.py run-once --backend docker --workspace . --cmd "trivy config /workspace/labs/vulnerable-stack/container"`
-      and write hardened non-root, capability-dropped replacement manifests.
+      Audit docker/Dockerfile.cyber-toolbox and docker/docker-compose.yml using
+      `sandboxes/sandbox_ctl.py run-once --backend docker --network none --workspace . --cmd "trivy config /workspace/docker"`
+      and verify non-root execution, capability drops, and pinned toolchain safety.
 
-  - id: ai-sec-mcp-audit
+  - id: ai-sec-runner-audit
     role: ai-sec
     agent: gemini
     status: pending
     target: "/opt/secbox"
+    target_paths: "runner,sandboxes"
     prompt: >
-      Audit labs/vulnerable-stack/ai-mcp/mock_mcp_server.py using
-      `sandboxes/sandbox_ctl.py run-once --backend docker --network none --workspace . --cmd "bandit -r /workspace/labs/vulnerable-stack/ai-mcp && semgrep --config auto /workspace/labs/vulnerable-stack/ai-mcp"`
-      and write a full patch fixing command injection, path traversal, hardcoded secrets, and prompt injection exposure.
+      Audit runner/ and sandboxes/ using
+      `sandboxes/sandbox_ctl.py run-once --backend docker --network none --workspace . --cmd "bandit -r /workspace/runner /workspace/sandboxes"`
+      to inspect command construction, prompt-injection boundaries, and path handling.
 
   - id: blue-team-falco-rules
     role: blue-team
-    agent: agy
+    agent: gemini
     status: pending
     target: "localhost"
     prompt: >
-      Draft least-privilege Falco detection rules for detecting unexpected outbound
-      shells or docker.sock access attempts inside cyber-toolbox containers.
+      Review reports/ and draft least-privilege Falco detection rules for detecting unexpected
+      outbound shells or docker.sock access attempts inside cyber-toolbox containers.

@@ -1,11 +1,26 @@
-name: Nightly Cyber Agent Audit
+name: Pinned Target Repo Security Audit
 
 on:
   schedule:
-    # Runs nightly at 01:30 UTC in GitHub's cloud (free tier: 2,000 min/mo private, unlimited public)
+    # Runs nightly at 01:30 UTC on queued GitHub Issues (`secbox-task`) and secbox infra (never labs/)
     - cron: "30 1 * * *"
   workflow_dispatch:
     inputs:
+      target_repo:
+        description: "Target repository (owner/repo, e.g. ritvikindupuri/AssumeBound). Leave blank for default."
+        required: false
+        default: ""
+        type: string
+      target_ref:
+        description: "Optional branch, tag, or exact commit SHA to pin for target_repo"
+        required: false
+        default: ""
+        type: string
+      target_paths:
+        description: "Optional comma-separated paths inside target_repo to scan (default: entire target repo)"
+        required: false
+        default: ""
+        type: string
       dry_run:
         description: "Validate scope and pipeline without invoking LLM agents"
         required: false
@@ -24,6 +39,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
   pull-requests: write
   security-events: write
 
@@ -33,7 +49,7 @@ jobs:
     timeout-minutes: 30
 
     steps:
-      - name: Checkout repository
+      - name: Checkout SecBox control plane
         uses: actions/checkout@v4
 
       - name: Set up Python
@@ -64,49 +80,153 @@ jobs:
             echo "GEMINI_API_KEY not set; skipping Gemini CLI install."
           fi
 
-      - name: Prepare cloud scope and backlog
-        run: |
-          if [ ! -f agents/scope.yaml ]; then
-            sed "s|/opt/secbox|${{ github.workspace }}|g" agents/scope.example.yaml > agents/scope.yaml
-          fi
-          if [ ! -f tasks/backlog.yaml ]; then
-            sed "s|/opt/secbox|${{ github.workspace }}|g" tasks/backlog.example.yaml > tasks/backlog.yaml
-          fi
-          if [ -n "${{ inputs.task_prompt }}" ]; then
-            python3 - <<'PY'
-          import os, yaml
-          role = os.environ.get("INPUT_ROLE") or "container-sec"
-          prompt = os.environ["INPUT_PROMPT"]
-          ws = os.environ["GITHUB_WORKSPACE"]
-          data = {
-              "tasks": [{
-                  "id": "adhoc-phone-task",
-                  "role": role,
-                  "agent": "gemini",
-                  "status": "pending",
-                  "target": ws,
-                  "prompt": prompt,
-              }]
-          }
-          with open("tasks/backlog.yaml", "w", encoding="utf-8") as f:
-              yaml.safe_dump(data, f, sort_keys=False)
-          PY
-          fi
+      - name: Resolve and checkout pinned target workspace
         env:
-          INPUT_ROLE: ${{ inputs.role }}
+          INPUT_TARGET_REPO: ${{ inputs.target_repo }}
+          INPUT_TARGET_REF: ${{ inputs.target_ref }}
+          INPUT_TARGET_PATHS: ${{ inputs.target_paths }}
           INPUT_PROMPT: ${{ inputs.task_prompt }}
+          INPUT_ROLE: ${{ inputs.role }}
+          TARGET_TOKEN: ${{ secrets.SECBOX_TARGET_TOKEN || github.token }}
+          SELF_REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import os, re, shutil, subprocess, yaml
+          from pathlib import Path
 
-      - name: Run deterministic sandbox baseline (Trivy, Checkov, Bandit)
+          ws = Path(os.environ["GITHUB_WORKSPACE"])
+          temp_dir = Path(os.environ["RUNNER_TEMP"])
+          target_repo = os.environ.get("INPUT_TARGET_REPO", "").strip()
+          target_ref = os.environ.get("INPUT_TARGET_REF", "").strip()
+          target_paths = os.environ.get("INPUT_TARGET_PATHS", "").strip()
+          prompt = os.environ.get("INPUT_PROMPT", "").strip()
+          role = os.environ.get("INPUT_ROLE", "").strip() or "container-sec"
+          token = os.environ.get("TARGET_TOKEN", "").strip()
+          self_repo = os.environ.get("SELF_REPO", "ritvikindupuri/secbox").strip()
+
+          # Extract target repo only when explicitly given as a github.com URL in prompt.
+          if not target_repo and prompt:
+              m = re.search(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)", prompt)
+              if m:
+                  candidate = m.group(1).removesuffix(".git").rstrip(".,;:)")
+                  if candidate.lower() != self_repo.lower():
+                      target_repo = candidate
+
+          target_ws = temp_dir / "target-workspace"
+          if target_ws.exists():
+              shutil.rmtree(target_ws)
+
+          is_external = bool(target_repo and target_repo.lower() != self_repo.lower())
+          if is_external:
+              clone_url = f"https://x-access-token:{token}@github.com/{target_repo}.git" if token else f"https://github.com/{target_repo}.git"
+              subprocess.run(["git", "clone", clone_url, str(target_ws)], check=True)
+              if target_ref:
+                  subprocess.run(["git", "-C", str(target_ws), "checkout", target_ref], check=True)
+              scan_ws = target_ws
+              effective_paths = target_paths or "."
+              effective_repo = target_repo
+          else:
+              scan_ws = ws
+              # Audit real secbox infrastructure by default; NEVER scan labs/vulnerable-stack/
+              effective_paths = target_paths or "runner,sandboxes,docker,bootstrap,.github"
+              effective_repo = self_repo
+
+          commit_sha = subprocess.check_output(
+              ["git", "-C", str(scan_ws), "rev-parse", "HEAD"], text=True
+          ).strip()
+
+          # Prepare scope.yaml (preserve example defaults + allowlist exact scan workspace)
+          scope_path = ws / "agents" / "scope.yaml"
+          if not scope_path.exists():
+              raw_scope = (ws / "agents" / "scope.example.yaml").read_text(encoding="utf-8")
+              scope_path.write_text(raw_scope.replace("/opt/secbox", str(ws)), encoding="utf-8")
+          scope_data = yaml.safe_load(scope_path.read_text(encoding="utf-8")) or {}
+          repos = scope_data.setdefault("authorized", {}).setdefault("repos", [])
+          if str(scan_ws) not in repos:
+              repos.append(str(scan_ws))
+          scope_path.write_text(yaml.safe_dump(scope_data, sort_keys=False), encoding="utf-8")
+
+          # Prepare backlog.yaml
+          backlog_path = ws / "tasks" / "backlog.yaml"
+          if prompt or is_external:
+              effective_prompt = prompt or (
+                  f"Perform a read-only {role} audit of {effective_repo} at pinned commit {commit_sha} "
+                  f"(paths: {effective_paths}) using the baseline outputs in reports/ and in-sandbox checks."
+              )
+              backlog_data = {
+                  "tasks": [{
+                      "id": "pinned-target-audit",
+                      "role": role,
+                      "agent": "gemini",
+                      "status": "pending",
+                      "target": str(scan_ws),
+                      "target_repo": effective_repo,
+                      "target_ref": commit_sha,
+                      "target_paths": effective_paths,
+                      "prompt": effective_prompt,
+                  }]
+              }
+              backlog_path.write_text(yaml.safe_dump(backlog_data, sort_keys=False), encoding="utf-8")
+          elif not backlog_path.exists():
+              raw_backlog = (ws / "tasks" / "backlog.example.yaml").read_text(encoding="utf-8")
+              backlog_path.write_text(raw_backlog.replace("/opt/secbox", str(ws)), encoding="utf-8")
+
+          env_out = Path(os.environ["GITHUB_ENV"])
+          with env_out.open("a", encoding="utf-8") as fh:
+              fh.write(f"SCAN_WORKSPACE={scan_ws}\n")
+              fh.write(f"TARGET_REPO={effective_repo}\n")
+              fh.write(f"TARGET_COMMIT_SHA={commit_sha}\n")
+              fh.write(f"TARGET_REF_INPUT={target_ref or 'HEAD'}\n")
+              fh.write(f"TARGET_PATHS={effective_paths}\n")
+              fh.write(f"IS_EXTERNAL_TARGET={'true' if is_external else 'false'}\n")
+          PY
+
+      - name: Run deterministic offline static scans on pinned target
         run: |
           mkdir -p reports
-          python3 sandboxes/sandbox_ctl.py run-once --backend docker --network none --workspace "${{ github.workspace }}" \
-            --cmd "checkov -d /workspace/labs/vulnerable-stack/terraform --compact --soft-fail" \
+          cat > reports/baseline-summary.txt <<EOF
+          Target Repository: ${TARGET_REPO}
+          Requested Ref: ${TARGET_REF_INPUT}
+          Pinned Commit SHA: ${TARGET_COMMIT_SHA}
+          Scanned Workspace: ${SCAN_WORKSPACE}
+          Scanned Paths: ${TARGET_PATHS}
+          EOF
+
+          IFS=',' read -ra RAW_PATHS <<< "${TARGET_PATHS}"
+          DOCKER_PATHS=""
+          CHECKOV_FLAGS=""
+          for raw_p in "${RAW_PATHS[@]}"; do
+            clean_p="$(echo "$raw_p" | xargs)"
+            [ -z "$clean_p" ] && continue
+            [ "$clean_p" = "labs" ] || [[ "$clean_p" == labs/* ]] && continue
+            if [ "$clean_p" = "." ]; then
+              DOCKER_PATHS="/workspace"
+              CHECKOV_FLAGS="-d /workspace"
+              break
+            fi
+            DOCKER_PATHS="${DOCKER_PATHS} /workspace/${clean_p}"
+            CHECKOV_FLAGS="${CHECKOV_FLAGS} -d /workspace/${clean_p}"
+          done
+          DOCKER_PATHS="$(echo "$DOCKER_PATHS" | xargs)"
+          CHECKOV_FLAGS="$(echo "$CHECKOV_FLAGS" | xargs)"
+
+          python3 sandboxes/sandbox_ctl.py run-once --backend docker --network none --workspace "${SCAN_WORKSPACE}" \
+            --cmd "checkov ${CHECKOV_FLAGS} --compact --soft-fail" \
             > reports/baseline-cloud-sec.txt 2>&1 || true
-          python3 sandboxes/sandbox_ctl.py run-once --backend docker --network none --workspace "${{ github.workspace }}" \
-            --cmd "trivy config /workspace/labs/vulnerable-stack/container" \
-            > reports/baseline-container-sec.txt 2>&1 || true
-          python3 sandboxes/sandbox_ctl.py run-once --backend docker --network none --workspace "${{ github.workspace }}" \
-            --cmd "bandit -r /workspace/labs/vulnerable-stack/ai-mcp" \
+
+          for target_dir in ${DOCKER_PATHS}; do
+            echo "=== trivy config ${target_dir} ===" >> reports/baseline-container-sec.txt
+            python3 sandboxes/sandbox_ctl.py run-once --backend docker --network none --workspace "${SCAN_WORKSPACE}" \
+              --cmd "trivy config ${target_dir}" \
+              >> reports/baseline-container-sec.txt 2>&1 || true
+            echo "=== trivy fs (misconfig,secret) ${target_dir} ===" >> reports/baseline-container-sec.txt
+            python3 sandboxes/sandbox_ctl.py run-once --backend docker --network none --workspace "${SCAN_WORKSPACE}" \
+              --cmd "trivy fs --scanners misconfig,secret ${target_dir}" \
+              >> reports/baseline-container-sec.txt 2>&1 || true
+          done
+
+          python3 sandboxes/sandbox_ctl.py run-once --backend docker --network none --workspace "${SCAN_WORKSPACE}" \
+            --cmd "bandit -r ${DOCKER_PATHS}" \
             > reports/baseline-ai-sec.txt 2>&1 || true
 
       - name: Run autonomous cyber agent runner
@@ -117,13 +237,22 @@ jobs:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC || '' }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          ISSUE_FLAGS=""
+          if [ -z "${{ inputs.task_prompt }}" ] && [ -z "${{ inputs.target_repo }}" ]; then
+            ISSUE_FLAGS="--from-issues --close-issues"
+          fi
+
           if [ "${{ inputs.dry_run }}" = "true" ] || [ -z "${GEMINI_API_KEY}" ]; then
-            echo "Running in dry-run/SARIF mode (set GEMINI_API_KEY repo secret from Google AI Studio to enable live Gemini agent fixes)."
-            python3 runner/overnight_runner.py --dry-run --worktree
+            echo "Running in dry-run/SARIF mode (set GEMINI_API_KEY secret to enable live Gemini CLI remediation)."
+            python3 runner/overnight_runner.py --dry-run --worktree ${ISSUE_FLAGS}
           else
             git config user.name "secbox-bot"
             git config user.email "secbox-bot@users.noreply.github.com"
-            python3 runner/overnight_runner.py --agent gemini --worktree --auto-pr
+            PR_FLAG=""
+            if [ "${IS_EXTERNAL_TARGET}" != "true" ]; then
+              PR_FLAG="--auto-pr"
+            fi
+            python3 runner/overnight_runner.py --agent gemini --worktree ${PR_FLAG} ${ISSUE_FLAGS}
           fi
 
       - name: Upload SARIF to GitHub Security (public repos / GHAS)
@@ -132,6 +261,7 @@ jobs:
         uses: github/codeql-action/upload-sarif@v3
         with:
           sarif_file: reports/latest.sarif
+          category: secbox-pinned-audit
 
       - name: Upload audit reports artifact
         if: always()

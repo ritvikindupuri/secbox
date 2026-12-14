@@ -121,18 +121,118 @@ def build_agent_command(agent: str, full_prompt: str) -> list[str]:
     raise ValueError(f"Unsupported agent '{agent}'. Use 'agy' or 'gemini'.")
 
 
+def _github_api(url: str, token: str, method: str = "GET", payload: dict[str, Any] | None = None) -> Any:
+    """Call GitHub REST API with bearer auth (best-effort helper)."""
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    req = urllib_request.Request(
+        url,
+        data=data,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "secbox-runner",
+        },
+        method=method,
+    )
+    with urllib_request.urlopen(req, timeout=15) as resp:
+        raw = resp.read().decode("utf-8")
+        return json.loads(raw) if raw else None
+
+
+def _parse_issue_metadata(body: str) -> dict[str, str]:
+    """Extract optional key: value directives from a queued GitHub Issue body."""
+    meta: dict[str, str] = {}
+    for raw_line in body.splitlines():
+        line = raw_line.strip().lstrip("-* ")
+        for key in ("role", "target", "target_repo", "target_ref", "target_paths"):
+            prefix = f"{key}:"
+            if line.lower().startswith(prefix):
+                val = line[len(prefix) :].strip().strip("`")
+                if val:
+                    meta[key] = val
+    return meta
+
+
+def load_issue_tasks(repo: str, token: str | None) -> list[dict[str, Any]]:
+    """Fetch open trusted `secbox-task` GitHub Issues as runnable overnight tasks."""
+    if not repo or not token:
+        return []
+    url = f"https://api.github.com/repos/{repo}/issues?state=open&labels=secbox-task&per_page=20"
+    try:
+        items = _github_api(url, token) or []
+    except Exception as exc:
+        print(f"[warn] Could not load GitHub Issues from {repo}: {exc}", file=sys.stderr)
+        return []
+
+    trusted_roles = {"OWNER", "COLLABORATOR", "MEMBER"}
+    tasks: list[dict[str, Any]] = []
+    for item in items:
+        if "pull_request" in item:
+            continue
+        if item.get("author_association") not in trusted_roles:
+            print(f"[warn] Skipping untrusted issue #{item.get('number')}", file=sys.stderr)
+            continue
+        number = int(item["number"])
+        body = str(item.get("body") or "")
+        meta = _parse_issue_metadata(body)
+        tasks.append(
+            {
+                "id": f"issue-{number}",
+                "issue_number": number,
+                "role": meta.get("role", "container-sec"),
+                "agent": "gemini",
+                "status": "pending",
+                "target": meta.get("target", str(INFRA_DIR)),
+                "target_repo": meta.get("target_repo", ""),
+                "target_ref": meta.get("target_ref", ""),
+                "target_paths": meta.get("target_paths", ""),
+                "prompt": f"Queued task from GitHub Issue #{number}: {item.get('title', '').strip()}\n\n{body}".strip(),
+            }
+        )
+    return tasks
+
+
+def _comment_and_close_issue(repo: str, token: str | None, issue_number: int, status: str, report_md: str) -> None:
+    """Post run outcome summary to queued GitHub Issue and close if done."""
+    if not repo or not token:
+        return
+    base = f"https://api.github.com/repos/{repo}/issues/{issue_number}"
+    try:
+        _github_api(
+            f"{base}/comments",
+            token,
+            method="POST",
+            payload={"body": f"SecBox overnight run completed with status `{status}`.\n\n{report_md[:3500]}"},
+        )
+        if status == "done":
+            _github_api(base, token, method="PATCH", payload={"state": "closed"})
+    except Exception as exc:
+        print(f"[warn] Failed to update issue #{issue_number}: {exc}", file=sys.stderr)
+
+
 def build_prompt(task: dict[str, Any]) -> str:
-    """Combine role context, AGENTS.md rules, and task objective."""
+    """Combine role context, AGENTS.md rules, pinned target metadata, and task objective."""
     role = task.get("role", "blue-team")
     target = task.get("target", "none")
     objective = task.get("prompt", "").strip()
+    pinned_lines = [f"Authorized target: `{target}`."]
+    if task.get("target_repo"):
+        pinned_lines.append(f"Pinned Repository: `{task['target_repo']}`")
+    if task.get("target_ref"):
+        pinned_lines.append(f"Pinned Commit/Ref: `{task['target_ref']}`")
+    if task.get("target_paths"):
+        pinned_lines.append(f"Target Paths: `{task['target_paths']}`")
     return (
         f"You are acting as the `{role}` specialist.\n"
         f"Read and strictly follow `{AGENTS_DOC}`.\n"
-        f"Authorized target: `{target}`.\n"
-        f"Use `python3 {INFRA_DIR / 'sandboxes' / 'sandbox_ctl.py'}` for any tool execution.\n\n"
+        + "\n".join(pinned_lines)
+        + "\n"
+        f"Use `python3 {INFRA_DIR / 'sandboxes' / 'sandbox_ctl.py'}` for any tool execution.\n"
+        "Inspect ONLY the authorized target and deterministic baseline outputs in `reports/` "
+        "(do NOT scan `labs/vulnerable-stack/`).\n\n"
         f"Task Objective:\n{objective}\n\n"
-        "Return a concise Markdown report with: Findings, Evidence, and Recommended Next Actions."
+        "Return a concise Markdown report citing exact file paths, line numbers, commit SHA, "
+        "Evidence, and Recommended Next Actions."
     )
 
 
@@ -242,6 +342,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--worktree", action="store_true", help="Isolate each task in its own git worktree branch")
     parser.add_argument("--auto-pr", action="store_true", help="Commit fixes and open draft GitHub PRs via gh CLI")
     parser.add_argument("--agent", default=None, choices=["agy", "gemini"], help="Override agent CLI for all tasks")
+    parser.add_argument("--from-issues", action="store_true", help="Also load open `secbox-task` GitHub Issues")
+    parser.add_argument("--close-issues", action="store_true", help="Comment and close completed `secbox-task` issues")
+    parser.add_argument("--github-repo", default=os.environ.get("GITHUB_REPOSITORY", ""), help="owner/repo for issue queue")
     parser.add_argument("--max-tasks", type=int, default=int(os.environ.get("MAX_TASKS_PER_RUN", "5")))
     args = parser.parse_args(argv)
 
@@ -250,7 +353,11 @@ def main(argv: list[str] | None = None) -> int:
 
     backlog = load_yaml(backlog_path)
     scope = load_yaml(scope_path)
-    tasks = backlog.get("tasks", [])
+    tasks = list(backlog.get("tasks", []))
+
+    gh_token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if args.from_issues and args.github_repo:
+        tasks = load_issue_tasks(args.github_repo, gh_token) + tasks
 
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     timeout_sec = int(os.environ.get("TASK_TIMEOUT_SEC", "1800"))
@@ -297,6 +404,8 @@ def main(argv: list[str] | None = None) -> int:
         sarif_items.append({"id": task_id, "role": task.get("role", "security"), "status": status, "target": target, "report_path": f"reports/{task_id}.md"})
         if not args.dry_run:
             task["status"] = status
+            if args.close_issues and task.get("issue_number") and args.github_repo:
+                _comment_and_close_issue(args.github_repo, gh_token, int(task["issue_number"]), status, report_md)
         executed += 1
 
     if not args.dry_run and backlog_path.name == "backlog.yaml":
