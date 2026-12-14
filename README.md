@@ -62,21 +62,32 @@ Traditional security scanners leave teams buried in thousands of raw alerts with
 
 ### Step-by-Step Architecture Flow
 
-1. **Trigger From Your Phone or Schedule (`1`):** A run starts either on a nightly schedule or when you send a message from your phone through **ChatGPT (`SecBox Dot`)**, **GitHub Mobile**, **Tailscale**, or **Cloudflare Zero-Trust**. All remote paths are outbound-authenticated or encrypted inside a private mesh, so no public ports ever have to be exposed.
+1. **Trigger From Your Phone or Schedule (`1`):** A workflow begins either on a nightly timer (`01:30 UTC`) or when you send a request from your phone or browser. You can message **`SecBox Dot`** in ChatGPT, tap **Run workflow** in GitHub Mobile, open a **Codespace**, or connect directly over **Tailscale** or **Cloudflare Zero-Trust**. Because these channels either send outbound API triggers or travel inside encrypted tunnels, you never have to open public SSH or web ports to the internet.
 
-2. **Load Targets & Backlog (`2`):** Your approved target repositories, cloud configs, internal labs, or built-in practice targets are registered in the task queue alongside your explicit allowlist policy.
+2. **Target & Policy Loading (`2`):** The target you want checked (a repository folder, cloud manifest, container setup, authorized staging domain, or the built-in `labs/vulnerable-stack/` benchmark targets) is placed into the **Task Backlog** alongside your explicit allowlist policy (`agents/scope.yaml`).
 
-3. **Route Through the Control Plane (`3`):** The request reaches the **Autonomous Runner** (for scheduled or cloud jobs) or **T3 Code** (for live interactive sessions). Each task gets its own isolated Git branch and working copy so parallel agents never overwrite `main` or collide with each other.
+3. **Control Plane Routing & Branch Isolation (`3`):** Every request enters the Control Plane, where either the **Autonomous Runner** (for unattended cloud or nightly runs) or **T3 Code** (for live interactive sessions) takes over. Before any AI agent reads or edits files, the Control Plane creates an isolated Git worktree and branch for that specific task so multiple agents can work simultaneously without overwriting `main` or stepping on each other.
 
-4. **Verify Target Scope (`4`):** Before any AI model or scanner runs, the **Scope Gate** checks the target IP, domain, or repository against your allowlist. If a target is not explicitly approved, the run stops immediately and sends a high-priority alert to your phone.
+4. **Mandatory Scope Gate (`4`):** Before an AI model or scanner is allowed to touch a target, the **Scope Gate** checks the requested IP, CIDR range, domain pattern, or repository path against `agents/scope.yaml`.
+   * If the target is **allowed**, the task proceeds to agent dispatch.
+   * If the target is **unlisted or out of scope**, the Scope Gate blocks execution immediately, marks the task blocked, and routes a red-priority warning directly to **ntfy Alerts** so an unattended run can never scan unauthorized systems.
 
-5. **Select Specialist Agent (`5`):** Once approved, the runner dispatches **Gemini CLI** (or **Antigravity**) with the instructions for your requested security domain (`cloud-sec`, `container-sec`, `ai-sec`, `red-team`, `blue-team`, or `purple-team`).
+5. **AI Engine & 1-of-6 Specialist Agent Dispatch (`5`):** Once cleared, the runner launches the AI engine (**Gemini CLI** via Google AI Studio or **Antigravity**) and pairs it with **1 of the 6 specialist agents** defined in `agents/AGENTS.md`. Each specialist carries domain-specific inspection rules, tool choices, and output standards:
+   * **`Cloud Sec` (`CLD`):** Inspects Terraform and IAM policies for public exposure, wildcard permissions, and open network ingress.
+   * **`Container Sec` (`CTR`):** Audits Dockerfiles and Kubernetes manifests for root users, privileged containers, unpinned images, and host socket mounts.
+   * **`AI / MCP Sec` (`AI`):** Reviews AI tool servers and agent code for command injection, path traversal, hardcoded credentials, and indirect prompt injection.
+   * **`Red Team` (`RED`):** Maps attack surfaces and validates high-severity exposures against authorized internal targets.
+   * **`Blue Team` (`BLU`):** Writes least-privilege runtime detections (Falco, Sigma, YARA) and zero-trust isolation policies.
+   * **`Purple Team` (`PRP`):** Runs safe verification drills inside isolated containers to confirm security guardrails and alerts actually fire.
 
-6. **Execute Inside Isolated Sandboxes (`6`):** The agent delegates all scanning and validation commands to an ephemeral, unprivileged **Docker** container (with optional zero-network isolation), a **KVM MicroVM**, or an on-demand **Modal** GPU burst when extra compute is needed.
+6. **Sandboxed Tool Loop & Burst Compute (`6`):** An agent never runs scanners or untrusted code directly on the host OS. Instead, it works in an observe-scan-fix loop:
+   * The agent asks the sandbox controller (`sandbox_ctl.py`) to run a tool (for example, `checkov`, `trivy`, `bandit`, `semgrep`, or `nuclei`) inside an ephemeral, non-root **Docker** container with dropped Linux capabilities and optional `--network none` offline isolation (or inside a **KVM MicroVM** on self-hosted Linux).
+   * If a job needs extra x86_64 power or a GPU (such as hash auditing), it bursts on demand to **Modal** and tears down immediately afterward.
+   * The tool output returns to the agent, which verifies whether each finding is real before writing a patch in its isolated branch.
 
-7. **Generate Reports & Fix Pull Requests (`7`):** Rather than leaving raw logs behind, the agent verifies findings, writes concrete code or policy fixes, exports standardized **SARIF 2.1.0** security alerts alongside Markdown summaries, and opens an isolated **Draft Pull Request**.
+7. **Reports, SARIF & Draft Pull Requests (`7`):** Once the agent finishes and verifies its changes, SecBox packages the results into three outputs: standardized **SARIF 2.1.0** alerts (imported into GitHub Code Scanning), human-readable Markdown reports, and an isolated **Draft Pull Request** containing the exact code or policy fixes.
 
-8. **Deliver Mobile Summaries (`8`):** As soon as the batch finishes, **ntfy** and GitHub send a concise summary to your phone so you can review findings and merge approved pull requests from anywhere.
+8. **Mobile Summary & Review Loop (`8`):** When the run completes, **ntfy** and GitHub push a concise summary and PR links back to your phone. You can wake up, ask **`SecBox Dot`** what changed, inspect the diff in GitHub Mobile, and merge verified fixes with one tap.
 
 For implementation details, sandbox flags, and filesystem layout, see [docs/TECHNICAL_DOCUMENTATION.md](docs/TECHNICAL_DOCUMENTATION.md).
 
