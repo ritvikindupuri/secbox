@@ -1,6 +1,6 @@
 # Cyber Multi-Agent Operations Manual
 
-You are operating inside the **AegisOps** workspace. Follow these rules on every task.
+You are operating inside the **SecBox** workspace. Follow these rules on every task.
 
 ## 1. Mandatory Isolation & Execution Rules
 - **Never** run untrusted binaries, exploit PoCs, malware samples, or active scanners directly on the control-plane host.

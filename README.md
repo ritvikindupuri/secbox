@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/assets/logo.png" alt="AegisOps Icon" width="110" />
+  <img src="docs/assets/logo.png" alt="SecBox Icon" width="110" />
 </p>
 
-<h1 align="center">AegisOps</h1>
+<h1 align="center">SecBox</h1>
 
 <p align="center">
   <strong>Autonomous Cloud, Container &amp; AI Security Agent Operations — Sandbox-Isolated and Controllable From Your Phone</strong>
@@ -20,9 +20,9 @@
 
 ## Overview
 
-**AegisOps** (`ritvikindupuri/aegis-ops`) is an open-source, autonomous cybersecurity operations and remediation platform built to run **while you sleep** — both as a personal 24/7 cyber lab and as a company-ready DevSecOps automation pipeline.
+**SecBox** (`ritvikindupuri/secbox`) is an open-source, autonomous cybersecurity operations and remediation platform built to run **while you sleep** — both as a personal 24/7 cyber lab and as a company-ready DevSecOps automation pipeline.
 
-Instead of dumping raw scanner noise, AegisOps pairs frontier Google AI agents (**Gemini CLI** via free Google AI Studio API keys and **Google Antigravity**) with isolated execution sandboxes (**Docker**, **Incus KVM MicroVMs**, and **Modal** on-demand burst compute), strict target-scope gating, isolated Git worktree remediation, **SARIF 2.1.0** reporting, draft pull requests, and instant mobile control — deployable across **GitHub Actions + Codespaces**, **WSL2 / local Linux**, or **Oracle Cloud Always Free**.
+Instead of dumping raw scanner noise, SecBox pairs frontier Google AI agents (**Gemini CLI** via free Google AI Studio API keys and **Google Antigravity**) with isolated execution sandboxes (**Docker**, **Incus KVM MicroVMs**, and **Modal** on-demand burst compute), strict target-scope gating, isolated Git worktree remediation, **SARIF 2.1.0** reporting, draft pull requests, and instant mobile control — deployable across **GitHub Actions + Codespaces**, **WSL2 / local Linux**, or **Oracle Cloud Always Free**.
 
 > Looking for deep architectural internals or verification outputs? Read the [Technical Documentation](docs/TECHNICAL_DOCUMENTATION.md) and the [Verification & Benchmark Results](docs/RESULTS.md).
 
@@ -44,7 +44,7 @@ Instead of dumping raw scanner noise, AegisOps pairs frontier Google AI agents (
 * **Overnight Autonomous Loop (`runner/overnight_runner.py`):**
   * Checks out isolated Git worktree branches (`agent/<task-id>`), dispatches headless agent audits, commits verified fixes, opens draft GitHub PRs (`--auto-pr`), and exports **SARIF 2.1.0** reports (`reports/latest.sarif`).
 * **Multiple Phone Control Channels:**
-  * Operate everything from your phone via **ChatGPT (`CyberOps Dot`)**, **GitHub Mobile**, **GitHub Codespaces**, **T3 Code** over **Tailscale**, **Antigravity Remote Control**, or **Cloudflare Tunnel**, with instant push alerts via **ntfy**.
+  * Operate everything from your phone via **ChatGPT (`SecBox Dot`)**, **GitHub Mobile**, **GitHub Codespaces**, **T3 Code** over **Tailscale**, **Antigravity Remote Control**, or **Cloudflare Tunnel**, with instant push alerts via **ntfy**.
 * **Built-In Vulnerable Benchmark Lab (`labs/vulnerable-stack/`):**
   * Pre-loaded with intentionally flawed Cloud, Container, and AI/MCP targets to benchmark scanner coverage and agent remediation quality safely. See [Benchmark Results](docs/RESULTS.md).
 
@@ -53,12 +53,12 @@ Instead of dumping raw scanner noise, AegisOps pairs frontier Google AI agents (
 ## System Architecture
 
 <p align="center">
-  <img src="docs/assets/architecture.png" alt="AegisOps — Autonomous Security Operations Architecture" width="100%" />
+  <img src="docs/assets/architecture.png" alt="SecBox — Autonomous Security Operations Architecture" width="100%" />
 </p>
 
 ### Step-by-Step Architecture Flow
 
-1. **Operator & Remote Access:** Operators interact from a phone or browser through **ChatGPT (`CyberOps Dot`)**, **GitHub Actions / Mobile**, **Tailscale Mesh VPN**, or **Cloudflare Zero-Trust**.
+1. **Operator & Remote Access:** Operators interact from a phone or browser through **ChatGPT (`SecBox Dot`)**, **GitHub Actions / Mobile**, **Tailscale Mesh VPN**, or **Cloudflare Zero-Trust**.
 2. **Target Ingestion:** Authorized repositories, cloud IaC manifests, and the built-in **Benchmark Lab** enter the policy and task store.
 3. **Control Plane Routing:** Incoming triggers flow into **T3 Code** and the **Autonomous Runner**, initializing isolated Git worktrees per task.
 4. **Scope Gate Verification:** Every target IP, CIDR, domain, or repo path is validated against `agents/scope.yaml` before any scan or agent execution is allowed.
@@ -78,7 +78,7 @@ For full isolation guarantees, filesystem layout, and protocol details, see [doc
 | **Control Plane & Agents** | T3 Code (`pingdotgg/t3code`), Google Gemini CLI (`@google/gemini-cli`, `gemini-4-hydrogen`), Google Antigravity CLI (`agy`) |
 | **Sandboxing & Virtualization** | Docker (non-root, `--cap-drop=ALL`), Incus (KVM MicroVMs & system containers), Boat / E2B compatible pattern, Modal (on-demand T4 GPU / x86_64 burst) |
 | **Cloud & CI/CD** | GitHub Actions, GitHub Codespaces (`.devcontainer`), Oracle Cloud Always Free (`VM.Standard.A1.Flex`), Ubuntu 24.04 / WSL2 |
-| **Zero-Trust Access & Chat** | ChatGPT Custom GPT (`CyberOps Dot`), Tailscale (`tailscale serve` + MagicDNS), Cloudflare Tunnel, UFW + Fail2ban, `ntfy` |
+| **Zero-Trust Access & Chat** | ChatGPT Custom GPT (`SecBox Dot`), Tailscale (`tailscale serve` + MagicDNS), Cloudflare Tunnel, UFW + Fail2ban, `ntfy` |
 | **Security & Auditing Toolkit** | Trivy, Checkov, Semgrep, Bandit, Gitleaks, Nuclei, httpx, Subfinder, ffuf, Nmap, YARA, Radare2, Scapy |
 | **Reporting & Standards** | SARIF 2.1.0, Git Worktrees, GitHub Draft Pull Requests (`gh`), Markdown Audit Summaries |
 
@@ -92,12 +92,12 @@ Choose the deployment path that fits your workflow (all options work on free tie
 
 1. **Fork or clone the repository:**
    ```bash
-   git clone https://github.com/ritvikindupuri/aegis-ops.git
-   cd aegis-ops
+   git clone https://github.com/ritvikindupuri/secbox.git
+   cd secbox
    ```
 2. **Push to your GitHub account** (skip if forked directly in the GitHub UI):
    ```bash
-   git remote set-url origin https://github.com/<YOUR_USERNAME>/aegis-ops.git
+   git remote set-url origin https://github.com/<YOUR_USERNAME>/secbox.git
    git push -u origin main
    ```
 3. **Generate a free Gemini API Key (Google AI Studio — no credit card required):**
@@ -106,7 +106,7 @@ Choose the deployment path that fits your workflow (all options work on free tie
 4. **Add GitHub Repository Secrets** (for live AI auto-PRs and phone alerts):
    * Go to **Settings** → **Secrets and variables** → **Actions** → **New repository secret**:
      * `GEMINI_API_KEY`: Paste your Google AI Studio `AIza...` key (runs `gemini-4-hydrogen` by default; optionally set a repository variable `GEMINI_MODEL` to override, e.g. `gemini-3.8-flash`).
-     * `NTFY_TOPIC`: Any unique private topic name (e.g., `aegis-alerts-9482`) for phone push notifications.
+     * `NTFY_TOPIC`: Any unique private topic name (e.g., `secbox-alerts-9482`) for phone push notifications.
 5. **Done!** `.github/workflows/cyber-audit.yml` runs nightly at `01:30 UTC` and can be triggered manually anytime.
 
 ---
@@ -114,10 +114,10 @@ Choose the deployment path that fits your workflow (all options work on free tie
 ### Option B — Always-Free Cloud VPS (Oracle Cloud) or Local Linux / WSL2
 
 1. **Provision Ubuntu 24.04** (Oracle Cloud Always Free `VM.Standard.A1.Flex`, a spare Linux PC, or Ubuntu 24.04 on Windows WSL2).
-2. **Clone into `/opt/aegis-ops` and run the one-shot installer:**
+2. **Clone into `/opt/secbox` and run the one-shot installer:**
    ```bash
-   sudo git clone https://github.com/ritvikindupuri/aegis-ops.git /opt/aegis-ops
-   cd /opt/aegis-ops
+   sudo git clone https://github.com/ritvikindupuri/secbox.git /opt/secbox
+   cd /opt/secbox
    sudo bash bootstrap/setup-all.sh
    ```
    *(Installs Tailscale, Docker, Node.js 22, T3 Code, Gemini CLI, configures `ufw`, initializes `.env`, `agents/scope.yaml`, and `tasks/backlog.yaml`, builds `cyber-toolbox:latest`, starts `ntfy`, enables `systemd` services, and generates your Tailscale QR pairing link.)*
@@ -140,27 +140,27 @@ python3 sandboxes/sandbox_ctl.py run-once --backend modal --gpu T4 --cmd "nvidia
 
 ---
 
-### Option C — Talk to AegisOps From Your Phone via ChatGPT (`CyberOps Dot`)
+### Option C — Talk to SecBox From Your Phone via ChatGPT (`SecBox Dot`)
 
-Control `aegis-ops` directly from the **ChatGPT mobile app** without any VPN using a bot named **`CyberOps Dot`**.
+Control `secbox` directly from the **ChatGPT mobile app** without any VPN using a bot named **`SecBox Dot`**.
 
-#### Step 1: Create `CyberOps Dot`
-* **Recommended Bot Name:** `CyberOps Dot`
+#### Step 1: Create `SecBox Dot`
+* **Recommended Bot Name:** `SecBox Dot`
 * **Method 1 — Full Workflow Trigger + Status + PR Control (Custom GPT Actions, Recommended):**
   1. On GitHub, open **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
-  2. Scope it **only** to `aegis-ops` with permissions: **Actions (`Read and write`)**, **Issues (`Read and write`)**, **Pull requests (`Read-only`)**, and **Contents (`Read-only`)**. Copy the token.
-  3. In ChatGPT (web), go to **Explore GPTs → + Create** and set **Name** to **`CyberOps Dot`**.
+  2. Scope it **only** to `secbox` with permissions: **Actions (`Read and write`)**, **Issues (`Read and write`)**, **Pull requests (`Read-only`)**, and **Contents (`Read-only`)**. Copy the token.
+  3. In ChatGPT (web), go to **Explore GPTs → + Create** and set **Name** to **`SecBox Dot`**.
   4. Click **Configure → Create new action**, paste the OpenAPI schema from [`docs/chatgpt-dot-openapi.yaml`](docs/chatgpt-dot-openapi.yaml), and set **Authentication** to **API Key → Bearer** with your GitHub token.
   5. Save with visibility **Only me**.
 * **Method 2 — Read-Only Repo Chat (Zero Token Setup):**
-  1. In ChatGPT, go to **Settings → Connected Apps → GitHub → Connect** and grant access to `aegis-ops`.
-  2. Create a chat or Project named **`CyberOps Dot`**.
+  1. In ChatGPT, go to **Settings → Connected Apps → GitHub → Connect** and grant access to `secbox`.
+  2. Create a chat or Project named **`SecBox Dot`**.
 
 #### Step 2: Send This Exact First Text to `Dot`
-Open **`CyberOps Dot`** on your phone and paste this first message:
+Open **`SecBox Dot`** on your phone and paste this first message:
 
 ```text
-You are CyberOps Dot, my remote operations interface for the GitHub repository `ritvikindupuri/aegis-ops` (default branch: `main`, main workflow: `cyber-audit.yml`).
+You are SecBox Dot, my remote operations interface for the GitHub repository `ritvikindupuri/secbox` (default branch: `main`, main workflow: `cyber-audit.yml`).
 
 Follow these rules on every request:
 1. Specialists available: `cloud-sec` (Terraform/IAM), `container-sec` (Docker/K8s), `ai-sec` (MCP/LLM safety), `red-team` (authorized recon), `blue-team` (Falco/Sigma/YARA detections), and `purple-team` (simulation + detection validation).
@@ -170,15 +170,15 @@ Follow these rules on every request:
 5. When I ask what fixes are ready, call `listAgentPullRequests` and summarize open PR titles, branches, and risk level so I can review or merge from my phone.
 6. When I brainstorm an overnight task for later, call `createCyberTaskIssue` to log it cleanly in GitHub Issues.
 
-Reply with "CyberOps Dot online" and list the quick commands I can send you.
+Reply with "SecBox Dot online" and list the quick commands I can send you.
 ```
 
 ---
 
-## Complete Usage Guide (Every Way to Use AegisOps)
+## Complete Usage Guide (Every Way to Use SecBox)
 
 ### 1. Nightly & On-Demand Cloud Audits (GitHub Actions Web & Mobile)
-1. Open `https://github.com/<YOUR_USERNAME>/aegis-ops` in a browser or the **GitHub Mobile** app.
+1. Open `https://github.com/<YOUR_USERNAME>/secbox` in a browser or the **GitHub Mobile** app.
 2. Tap/click the **Actions** tab → **Nightly Cyber Agent Audit**.
 3. Click **Run workflow** (leave branch set to `main`):
    * Leave `dry_run` unchecked to run the full sandbox baseline (`checkov`, `trivy`, `bandit`) + Gemini agent fixes (when `GEMINI_API_KEY` is set).
@@ -189,8 +189,8 @@ Reply with "CyberOps Dot online" and list the quick commands I can send you.
 
 ---
 
-### 2. Conversational Phone Control (`CyberOps Dot` in ChatGPT App)
-Open **`CyberOps Dot`** in ChatGPT on iOS/Android and text or voice-dictate any of these:
+### 2. Conversational Phone Control (`SecBox Dot` in ChatGPT App)
+Open **`SecBox Dot`** in ChatGPT on iOS/Android and text or voice-dictate any of these:
 * *"Run a `container-sec` audit on `labs/vulnerable-stack/container` and open a draft fix PR."* → Dispatches `triggerCyberAudit`.
 * *"Check the last 3 audit runs — did anything fail?"* → Calls `listAuditRuns` and summarizes results.
 * *"What security fix PRs are waiting for my review?"* → Calls `listAgentPullRequests` and summarizes diffs.
@@ -199,7 +199,7 @@ Open **`CyberOps Dot`** in ChatGPT on iOS/Android and text or voice-dictate any 
 ---
 
 ### 3. Interactive Cloud Sessions From Your Phone (GitHub Codespaces)
-1. Open `https://github.com/<YOUR_USERNAME>/aegis-ops` on your phone/laptop browser.
+1. Open `https://github.com/<YOUR_USERNAME>/secbox` on your phone/laptop browser.
 2. Tap **`<> Code`** → **Codespaces** → **Create codespace on main**.
 3. Wait for `.devcontainer/devcontainer.json` to finish provisioning Docker-in-Docker, Node.js, Python, Tailscale, T3 Code, and Gemini CLI.
 4. In the Codespace terminal, launch T3 Code over Tailscale:
@@ -225,7 +225,7 @@ Open **`CyberOps Dot`** in ChatGPT on iOS/Android and text or voice-dictate any 
 ### 5. Remote & Headless Antigravity Control (`agy`)
 * **Browser Remote Control (No Tailscale Required):**
   ```bash
-  agy remote-control start --name aegis-ops
+  agy remote-control start --name secbox
   ```
   Then open `antigravity.google.com` on your phone or laptop browser to steer the active host session.
 * **Headless Single-Prompt & Streaming Scripting:**
@@ -259,7 +259,7 @@ For permanent access, bind T3 Code or `ntfy` to a named **Cloudflare Tunnel** pr
    authorized:
      cidrs: ["127.0.0.1/32", "10.0.0.0/8"]
      domains: ["localhost", "*.internal.lab"]
-     repos: ["/opt/aegis-ops"]
+     repos: ["/opt/secbox"]
    ```
 2. Queue tasks in `tasks/backlog.yaml` (`role`, `agent`, `target`, `prompt`).
 3. Run with any combination of flags:

@@ -9,5 +9,5 @@ authorized:
     - "localhost"
     - "*.internal.lab"
   repos:
-    - "/opt/aegis-ops"
+    - "/opt/secbox"
   allow_wildcards: false

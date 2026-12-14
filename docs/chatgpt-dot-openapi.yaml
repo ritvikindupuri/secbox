@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: AegisOps — ChatGPT Dot Controller
+  title: SecBox — ChatGPT Dot Controller
   description: >
     Allows a ChatGPT Custom GPT ("Dot") on your phone to trigger Nightly Cyber Agent Audit
     runs, check live workflow status, inspect open fix PRs, and queue new tasks via GitHub Issues.
@@ -11,7 +11,7 @@ paths:
   /repos/{owner}/{repo}/actions/workflows/cyber-audit.yml/dispatches:
     post:
       operationId: triggerCyberAudit
-      summary: Trigger a AegisOps workflow run
+      summary: Trigger a SecBox workflow run
       parameters:
         - name: owner
           in: path
@@ -24,7 +24,7 @@ paths:
           required: true
           schema:
             type: string
-            default: aegis-ops
+            default: secbox
       requestBody:
         required: true
         content:
@@ -69,7 +69,7 @@ paths:
           required: true
           schema:
             type: string
-            default: aegis-ops
+            default: secbox
         - name: per_page
           in: query
           required: false
@@ -95,7 +95,7 @@ paths:
           required: true
           schema:
             type: string
-            default: aegis-ops
+            default: secbox
         - name: state
           in: query
           required: false
@@ -121,7 +121,7 @@ paths:
           required: true
           schema:
             type: string
-            default: aegis-ops
+            default: secbox
       requestBody:
         required: true
         content:

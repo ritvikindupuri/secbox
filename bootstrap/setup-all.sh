@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# One-shot interactive VPS setup script for Ubuntu 24.04 (run from /opt/aegis-ops)
+# One-shot interactive VPS setup script for Ubuntu 24.04 (run from /opt/secbox)
 if [[ $EUID -ne 0 ]]; then
   echo "Run as root: sudo bash $0" >&2
   exit 1

@@ -10,8 +10,8 @@ npm install -g @google/gemini-cli || true
 
 echo "[*] Initializing local config files if missing..."
 [[ -f .env ]] || cp .env.example .env
-[[ -f agents/scope.yaml ]] || sed "s|/opt/aegis-ops|$(pwd)|g" agents/scope.example.yaml > agents/scope.yaml
-[[ -f tasks/backlog.yaml ]] || sed "s|/opt/aegis-ops|$(pwd)|g" tasks/backlog.example.yaml > tasks/backlog.yaml
+[[ -f agents/scope.yaml ]] || sed "s|/opt/secbox|$(pwd)|g" agents/scope.example.yaml > agents/scope.yaml
+[[ -f tasks/backlog.yaml ]] || sed "s|/opt/secbox|$(pwd)|g" tasks/backlog.example.yaml > tasks/backlog.yaml
 
 echo "[*] Creating isolated sandbox Docker network..."
 docker network create --driver bridge --opt com.docker.network.bridge.enable_icc=false cyber-sandbox-net || true

@@ -67,10 +67,10 @@ jobs:
       - name: Prepare cloud scope and backlog
         run: |
           if [ ! -f agents/scope.yaml ]; then
-            sed "s|/opt/aegis-ops|${{ github.workspace }}|g" agents/scope.example.yaml > agents/scope.yaml
+            sed "s|/opt/secbox|${{ github.workspace }}|g" agents/scope.example.yaml > agents/scope.yaml
           fi
           if [ ! -f tasks/backlog.yaml ]; then
-            sed "s|/opt/aegis-ops|${{ github.workspace }}|g" tasks/backlog.example.yaml > tasks/backlog.yaml
+            sed "s|/opt/secbox|${{ github.workspace }}|g" tasks/backlog.example.yaml > tasks/backlog.yaml
           fi
           if [ -n "${{ inputs.task_prompt }}" ]; then
             python3 - <<'PY'
@@ -121,8 +121,8 @@ jobs:
             echo "Running in dry-run/SARIF mode (set GEMINI_API_KEY repo secret from Google AI Studio to enable live Gemini agent fixes)."
             python3 runner/overnight_runner.py --dry-run --worktree
           else
-            git config user.name "aegis-ops-bot"
-            git config user.email "aegis-ops-bot@users.noreply.github.com"
+            git config user.name "secbox-bot"
+            git config user.email "secbox-bot@users.noreply.github.com"
             python3 runner/overnight_runner.py --agent gemini --worktree --auto-pr
           fi
 
