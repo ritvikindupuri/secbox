@@ -224,11 +224,11 @@ Once **`SecBox Dot`** is configured and initialized in your ChatGPT mobile or we
 Because your setup message already pins the `ritvikindupuri/secbox` repository and `cyber-audit.yml` workflow:
 
 * **No extra context is needed** to check run status, list open pull requests, or audit files already inside `secbox` (such as `labs/vulnerable-stack/`).
-* **You must name the exact target** whenever you want to audit something external, such as:
-  * **Another GitHub repo:** include the repo URL or `<owner>/<repo>` (and make sure it is listed in `agents/scope.yaml`).
-  * **A container or image:** include a public registry image and tag (for example, `nginx:1.25` or `ghcr.io/org/app:latest`), or point to a `Dockerfile` inside a GitHub repository so the runner can build it. SecBox in GitHub Actions cannot reach containers running strictly locally on your laptop unless you push the image or its `Dockerfile` to GitHub.
-  * **An authorized network or domain:** include the exact domain or CIDR (and add it to `agents/scope.yaml`, otherwise the Scope Gate will block the run).
-  * **A specific folder or file:** name the exact path inside the repo (for example, `infra/terraform/` or `Dockerfile`).
+* **You must name the exact target and reachability** whenever you want an agent to work on something outside `secbox`:
+  * **Another GitHub repo (`cloud-sec`, `container-sec`, `ai-sec`):** include the repo URL or `<owner>/<repo>` (and list it in `agents/scope.yaml`). For private repos or live cloud account audits, read-only tokens or cloud credentials must also exist in GitHub Secrets.
+  * **A container or image (`container-sec`, `purple-team`):** include a public registry image and tag (for example, `nginx:1.25` or `ghcr.io/org/app:latest`), or point to a `Dockerfile` inside a GitHub repository so the runner can build it. SecBox in GitHub Actions cannot reach containers running strictly locally on your laptop unless you push the image or its `Dockerfile` to GitHub.
+  * **An authorized network or domain (`red-team`):** include the exact domain or CIDR and add it to `agents/scope.yaml`. In GitHub Actions cloud mode, targets must be publicly reachable over the internet; private LAN or tailnet targets (`10.0.0.0/8`, `*.internal.lab`) require a self-hosted Option B node inside that network.
+  * **Logs, PCAPs, or specific files (`blue-team`, `ai-sec`, `cloud-sec`):** name the exact file or folder path inside the repo (for example, `infra/terraform/`, `logs/alerts.json`, or `captures/sample.pcap`).
 
 ### What Happens Behind the Scenes
 
@@ -262,11 +262,11 @@ Replace the `<PLACEHOLDER>` values with your target path, image, or repository (
 
 ### 2. Run Red, Blue & Purple Team Workflows
 
-* **Red Team (`red-team`, authorized targets in `agents/scope.yaml` only):**
-  > *"Run a `red-team` check against our authorized target `<AUTHORIZED_DOMAIN_OR_CIDR>` (for example, `staging.internal.lab`) using `httpx` and `nuclei` for `<SEVERITY_LEVELS>` (for example, `high,critical`) issues only."*
+* **Red Team (`red-team`, authorized targets in `agents/scope.yaml` only; public targets for GitHub Cloud or private LAN targets on self-hosted Option B):**
+  > *"Run a `red-team` check against our authorized target `<AUTHORIZED_DOMAIN_OR_CIDR>` (for example, `<authorized-staging.example.com>` in cloud mode, or `staging.internal.lab` on a self-hosted node) using `httpx` and `nuclei` for `<SEVERITY_LEVELS>` (for example, `high,critical`) issues only."*
 
 * **Blue Team (`blue-team`):**
-  > *"Ask `blue-team` to draft least-privilege Falco detection rules for `<CONTAINER_OR_SERVICE_NAME>` (for example, `cyber-toolbox`) in namespace `<K8S_NAMESPACE>` to alert on unexpected interactive shells or `/var/run/docker.sock` access."*
+  > *"Ask `blue-team` to inspect `<LOG_OR_PCAP_PATH>` (or draft Falco detection rules for `<CONTAINER_OR_SERVICE_NAME>` in namespace `<K8S_NAMESPACE>`) to detect unexpected interactive shells or `/var/run/docker.sock` access."*
 
 * **Purple Team (`purple-team`, runs inside the runner's local Docker daemon using `cyber-toolbox:latest` built by the workflow, a `Dockerfile` in a repo, or any public registry image, not a container running only on your laptop):**
   > *"Run a `purple-team` verification inside an offline `--network none` Docker container on the runner using `<IMAGE_TAG_OR_DOCKERFILE_PATH>` (default: `cyber-toolbox:latest`, a public image such as `ubuntu:24.04`, or built from `<OWNER/REPO:Dockerfile>`) to confirm non-root execution (`id`) and dropped Linux capabilities (`capsh --print`)."*
