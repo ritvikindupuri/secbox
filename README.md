@@ -184,9 +184,9 @@ Control `secbox` directly from the **ChatGPT mobile app** without a VPN using a 
 
 * **Recommended Bot Name:** `SecBox Dot`
 
-* **Method 1: Full Workflow Trigger, Status & PR Control (Custom GPT Actions, Recommended):**
+* **Method 1: Full Workflow Trigger, Repo Inspection, Status & PR Control (Custom GPT Actions, Recommended):**
   1. On GitHub, open **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
-  2. Scope it **only** to `secbox` with permissions: **Actions (`Read and write`)**, **Issues (`Read and write`)**, **Pull requests (`Read-only`)**, and **Contents (`Read-only`)**. Copy the token.
+  2. Set **Repository access** to `secbox` (or **All repositories** if you want `Dot` to inspect and pick across your other repos) with permissions: **Actions (`Read and write`)**, **Issues (`Read and write`)**, **Pull requests (`Read-only`)**, **Contents (`Read-only`)**, and **Metadata (`Read-only`)**. Copy the token.
   3. In ChatGPT (web), go to **Explore GPTs → + Create** and set **Name** to **`SecBox Dot`**.
   4. Click **Configure → Create new action**, paste the OpenAPI schema from [`docs/chatgpt-dot-openapi.yaml`](docs/chatgpt-dot-openapi.yaml), and set **Authentication** to **API Key → Bearer** with your GitHub token.
   5. Save with visibility **Only me**.
@@ -209,6 +209,7 @@ Follow these rules on every request:
 4. When I ask for status, call `listAuditRuns` and summarize run state, duration, and conclusions concisely.
 5. When I ask what fixes are ready, call `listAgentPullRequests` and summarize open PR titles, branches, and risk level so I can review or merge from my phone.
 6. When I brainstorm an overnight task for later, call `createCyberTaskIssue` to log it cleanly in GitHub Issues.
+7. When I ask you to pick a repository or inspect files (like `agents/scope.yaml`, Terraform, Dockerfiles, or AI code), call `listUserRepos` and `getRepoContents` (read-only) first before dispatching any workflow.
 
 Reply with "SecBox Dot online" and list the quick commands I can send you.
 ```

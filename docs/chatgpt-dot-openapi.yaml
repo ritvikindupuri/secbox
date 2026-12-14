@@ -138,6 +138,52 @@ paths:
       responses:
         "201":
           description: Issue created
+  /user/repos:
+    get:
+      operationId: listUserRepos
+      summary: List repositories accessible to the authenticated GitHub user
+      parameters:
+        - name: sort
+          in: query
+          required: false
+          schema:
+            type: string
+            default: updated
+        - name: per_page
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 30
+      responses:
+        "200":
+          description: List of repositories
+  /repos/{owner}/{repo}/contents/{path}:
+    get:
+      operationId: getRepoContents
+      summary: Read a file or list a directory inside a repository (read-only)
+      parameters:
+        - name: owner
+          in: path
+          required: true
+          schema:
+            type: string
+            default: ritvikindupuri
+        - name: repo
+          in: path
+          required: true
+          schema:
+            type: string
+            default: secbox
+        - name: path
+          in: path
+          required: true
+          schema:
+            type: string
+            default: ""
+      responses:
+        "200":
+          description: File content or directory listing
 components:
   securitySchemes:
     bearerAuth:
