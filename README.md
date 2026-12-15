@@ -53,13 +53,20 @@ Instead of flooding pull requests with unverified scanner logs, SecBox runs dete
 
 ### Step-by-Step Architecture Flow
 
-1. **Triggers (`1`):** SecBox activates automatically on Pull Requests (`pull_request` or reusable `action.yml`), on a nightly `01:30 UTC` schedule (`cyber-audit.yml`), via manual pinned-commit dispatch (`target_repo`, `target_ref`, `target_paths`), or optionally from mobile via `SecBox Dot`.
-2. **Scope Gate & Target Isolation (`2`):** `agents/scope.yaml` validates authorization before any model or scanner runs. External repositories are cloned at the exact pinned commit (`git rev-parse HEAD`) into an isolated workspace outside the SecBox control plane, while edits occur in task-scoped Git worktrees (`agent/<task-id>`).
-3. **Deterministic Before-Scan (`3`):** `runner/static_scan.py` mounts the target read-only inside an offline Docker sandbox (`--network none`, `--cap-drop=ALL`, `UID 1001`) alongside shared custom policies (`/rules:ro`) and executes Checkov, Trivy (`config` + `fs --scanners misconfig,secret`), Bandit, and SecBox Semgrep rules to record structured Before counts (`baseline-counts.json`).
-4. **Gemini CLI Specialist Remediation (`4`):** When `GEMINI_API_KEY` is configured for remediation runs, `runner/overnight_runner.py` invokes headless Gemini CLI (`gemini-4-hydrogen`) paired with the matching specialist persona (`cloud-sec`, `container-sec`, `ai-sec`, `red-team`, `blue-team`, or `purple-team`) to patch verified issues inside the task worktree.
-5. **Before/After Verification Gate (`5`):** Whenever edits are produced, SecBox re-runs the exact same offline scanner suite post-patch and compares Before vs. After finding totals. Runs marked `REGRESSION` are blocked from opening Draft PRs.
-6. **Enterprise Outputs (`6`):** Verified runs publish `reports/latest.sarif` to GitHub Code Scanning, post scanner tables on Pull Requests, open Draft PRs containing Before/After verification metrics, and archive structured JSON/Markdown artifacts.
-7. **Nightly Cyber Range Regression (`7`):** On a separate `02:00 UTC` schedule (`cyber-range.yml`) and on PRs touching `rules/`, `runner/cyber_range.py` tests shared Checkov, Semgrep, and YARA rules plus sandbox capability drops (`id && capsh --print`) against isolated benchmark targets (`labs/vulnerable-stack/`), outputting `reports/cyber-range/scorecard.md` without mixing training data into real repo audits.
+Each run follows two clean, separated tracks matching the numbered badges above:
+
+#### Main Audit Pipeline (`1` to `6`)
+
+1. **`1` Trigger the Run:** A scan starts automatically when someone opens a Pull Request, when the nightly fleet schedule fires (`01:30 UTC` / `8:30 PM EST`), when you manually pin a target repo and commit, or when you optionally message `SecBox Dot`.
+2. **`2` Approve & Isolate the Code:** Before any tool touches code, SecBox checks your allowlist (`agents/scope.yaml`), checks out the exact target commit into a separate temporary folder, and opens an isolated Git worktree branch so `main` stays untouched.
+3. **`3` Run Offline Scanners (Before):** SecBox mounts the target read-only inside an air-gapped Docker container (no internet access, no Linux privileges, non-root user) alongside your custom `rules/`. It runs Checkov, Trivy, Bandit, and offline Semgrep to count every existing issue first.
+4. **`4` Draft Fixes With AI (Optional):** If `GEMINI_API_KEY` is set for a remediation run, Gemini CLI pairs findings with the right specialist persona (Cloud, Container, AI/MCP, Red, Blue, or Purple) and edits only the isolated worktree branch.
+5. **`5` Re-Scan to Prove the Fix (After):** SecBox immediately runs the exact same offline scanners again on the updated code and compares Before vs. After counts. If findings went up (`REGRESSION`), it blocks Draft PR creation automatically.
+6. **`6` Deliver Verified Results:** Verified runs post a clear summary table onto Pull Requests, upload alerts to GitHub Code Scanning (SARIF), open Draft PRs on self-audits, and save full JSON and Markdown reports.
+
+#### Independent Rules & Guardrail Testing (`7`)
+
+7. **`7` Nightly Cyber Range Regression:** On its own schedule (`02:00 UTC` / `9:00 PM EST`) and on PRs editing `rules/`, SecBox tests your shared Checkov, Semgrep, and YARA rules plus container security guardrails against intentional practice flaws (`labs/vulnerable-stack/`). That produces a training scorecard (`scorecard.md`) and validates rules before real repository audits rely on them, without ever mixing practice flaws into real repo reports.
 
 ---
 
