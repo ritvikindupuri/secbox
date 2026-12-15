@@ -63,6 +63,35 @@ Instead of flooding pull requests with unverified scanner logs, SecBox runs dete
 
 ---
 
+## How the Workflows and Nightly Cron Schedules Work
+
+SecBox separates **real repository security (`cyber-audit.yml`)** from **Detection-as-Code regression (`cyber-range.yml`)** across two independent GitHub Actions workflows:
+
+### 1. Audit & PR Gate Workflow (`.github/workflows/cyber-audit.yml`)
+
+Every run begins with a fast `plan` job (`runner/plan_targets.py`) that builds the target matrix, followed by one isolated `cyber-audit` job per target repository:
+
+* **Pull Request Trigger (`pull_request`):**
+  Runs when changes touch CI workflows, Docker sandbox configs, `rules/`, or runner scripts. Executes deterministic offline scanners (`Checkov`, `Trivy`, `Bandit`, and SecBox `Semgrep`) without invoking Gemini, posts a finding table onto the PR, and uploads `reports/latest.sarif`.
+* **On-Demand Pinned Dispatch (`workflow_dispatch`):**
+  Checks out only your specified `target_repo` at the exact pinned branch, tag, or commit SHA (`target_ref`) into `${{ runner.temp }}/target-workspace`, runs the deterministic Before-Scan, dispatches Gemini remediation in an isolated worktree, verifies After-Scan finding deltas, and archives per-target artifacts (`cyber-audit-reports-<target>`).
+* **Nightly Schedule (`cron: "30 1 * * *"`, `01:30 UTC` / `8:30 PM EST` / `9:30 PM EDT`):**
+  `plan` automatically discovers what to scan overnight in strict priority order:
+  1. **Company Target Fleet:** Every repository configured in `agents/targets.yaml` or the `SECBOX_TARGET_REPOS` GitHub repository variable (format: `owner/repo` or `owner/repo@branch`). Each repo executes in parallel in its own isolated container and uploads its own artifact (`cyber-audit-reports-<job>`) and SARIF category.
+  2. **Queued Overnight Tasks:** Any trusted open GitHub Issues on `secbox` labeled `secbox-task` (created by repo owners/collaborators or `SecBox Dot`). External-repo issues run in their own target job; SecBox posts completion summaries directly onto the Issue and closes completed tasks.
+  3. **Fallback Control-Plane Self-Audit:** Only when **neither** company fleet targets **nor** open `secbox-task` Issues exist does the `01:30 UTC` job audit SecBox's own core code (`runner/`, `sandboxes/`, `docker/`, `.github/`, `rules/`). It never scans `labs/vulnerable-stack/`.
+
+### 2. Cyber Range Regression Workflow (`.github/workflows/cyber-range.yml`)
+
+* **Pull Request Trigger (`rules/**`, `labs/**`):**
+  Runs `deterministic-only` verification whenever custom rules change, confirming shared Checkov, Semgrep, and YARA rules catch expected Cloud, Container, and AI/MCP flaws.
+* **Nightly Schedule (`cron: "0 2 * * *"`, `02:00 UTC` / `9:00 PM EST` / `10:00 PM EDT`):**
+  Runs full 6-agent attack-and-defense drills solely against `labs/vulnerable-stack/` plus offline capability verification (`id && capsh --print`), writing `reports/cyber-range/scorecard.md` and `scorecard.json` without affecting any real repo reports.
+
+> **GitHub Actions Note:** GitHub executes `cron` schedules on a best-effort queue (typically within 5 to 20 minutes of the scheduled minute) and pauses schedules after 60 days of repository inactivity.
+
+---
+
 ## Tech Stack
 
 | Layer | Technologies & Standards |
@@ -126,14 +155,17 @@ jobs:
 
 2. **Create a free Gemini API key** at [aistudio.google.com/apikey](https://aistudio.google.com/apikey) to enable autonomous fix synthesis and Before/After verification.
 
-3. **Configure GitHub Repository Secrets** under **Settings → Secrets and variables → Actions**:
-   * `GEMINI_API_KEY`: Your Google AI Studio key (defaults to `gemini-4-hydrogen`; override via repository variable `GEMINI_MODEL`).
-   * `SECBOX_TARGET_TOKEN` *(optional)*: Fine-grained read token if scanning private repositories outside `secbox`.
-   * `NTFY_TOPIC` *(optional)*: Private `ntfy` topic for run completion notifications.
+3. **Configure GitHub Secrets and Target Fleet** under **Settings → Secrets and variables → Actions**:
+   * **Secrets:**
+     * `GEMINI_API_KEY`: Your Google AI Studio key (defaults to `gemini-4-hydrogen`; override via variable `GEMINI_MODEL`).
+     * `SECBOX_TARGET_TOKEN` *(optional)*: Fine-grained read token if auditing private repositories outside `secbox`.
+     * `NTFY_TOPIC` *(optional)*: Private `ntfy` topic for run notifications.
+   * **Variables (for 8:30 PM EST nightly fleet sweeps):**
+     * `SECBOX_TARGET_REPOS`: Comma-separated list of real repositories to audit every night (for example, `acme-corp/terraform-live,acme-corp/mcp-server@main`). For per-repo path and specialist role overrides, copy `agents/targets.example.yaml` to `agents/targets.yaml` instead.
 
 4. **Workflows Active Out of the Box:**
-   * **Pinned Audits & PR Gate (`.github/workflows/cyber-audit.yml`):** Runs on Pull Requests, manually with pinned `target_repo` + `target_ref` + `target_paths`, and nightly at `01:30 UTC` across trusted `secbox-task` GitHub Issues and SecBox core files (never `labs/`).
-   * **Detection Regression Range (`.github/workflows/cyber-range.yml`):** Runs nightly at `02:00 UTC` and on PRs touching `rules/` to validate Checkov, Semgrep, Falco exceptions, YARA, and sandbox guardrails.
+   * **Pinned Audits & Nightly Fleet Sweep (`.github/workflows/cyber-audit.yml`):** Runs on Pull Requests, manually with pinned `target_repo` + `target_ref` + `target_paths`, and nightly at `01:30 UTC` (`8:30 PM EST`) across `SECBOX_TARGET_REPOS` / `agents/targets.yaml` plus open `secbox-task` Issues (never `labs/`).
+   * **Detection Regression Range (`.github/workflows/cyber-range.yml`):** Runs nightly at `02:00 UTC` (`9:00 PM EST`) and on PRs touching `rules/` to validate Checkov, Semgrep, Falco exceptions, YARA, and sandbox guardrails.
 
 ---
 

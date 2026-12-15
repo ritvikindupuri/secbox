@@ -73,11 +73,11 @@ Outputs `total_findings`, `counts_json`, and `sarif_file`, and posts a Markdown 
 
 ### Repository Workflows
 
-1. **Pinned Target Audit & PR Gate (`.github/workflows/cyber-audit.yml`):**
-   - Triggers on `pull_request`, nightly `schedule` (`30 1 * * *`), and `workflow_dispatch` (`target_repo`, `target_ref`, `target_paths`, `role`, `task_prompt`, `dry_run`).
-   - Checks out external `target_repo` cleanly at `target_ref` into `${{ runner.temp }}/target-workspace` (never scanning `labs/vulnerable-stack/`).
-   - Consumes trusted `secbox-task` GitHub Issues when `--from-issues --close-issues` runs on nightly schedules.
-   - Submits `reports/latest.sarif` (`category: secbox-pinned-audit`) and posts deterministic scanner counts on PRs.
+1. **Pinned Target Audit, Fleet Sweep & PR Gate (`.github/workflows/cyber-audit.yml`):**
+   - Triggers on `pull_request`, nightly `schedule` (`30 1 * * *` / `01:30 UTC`), and `workflow_dispatch` (`target_repo`, `target_ref`, `target_paths`, `role`, `task_prompt`, `dry_run`).
+   - Runs `runner/plan_targets.py` in a `plan` job to build the execution matrix across `SECBOX_TARGET_REPOS` / `agents/targets.yaml`, trusted open `secbox-task` GitHub Issues, or fallback self-audit paths (never `labs/vulnerable-stack/`).
+   - Checks out external `target_repo` cleanly at `target_ref` into `${{ runner.temp }}/target-workspace`, records `rev-parse HEAD` commit SHA in `reports/baseline-summary.txt`, mounts only that target workspace into `--network none` `cyber-toolbox`, runs `runner/static_scan.py`, then invokes `runner/overnight_runner.py --agent gemini --worktree --verify-fixes`.
+   - Submits per-job `reports/latest.sarif` (`category: secbox-<job_id>`) and uploads `cyber-audit-reports-<job_id>` artifacts.
 2. **6-Agent Cyber Range Regression (`.github/workflows/cyber-range.yml`):**
    - Triggers on `pull_request` modifying `rules/**` or `labs/**`, nightly `schedule` (`0 2 * * *`), and `workflow_dispatch` (`domain`, `mode`).
    - Runs `runner/cyber_range.py` against `labs/vulnerable-stack/` to validate shared rules (`SECBOX_CKV_*`, `secbox.ai.*`, `SecBox_Hardcoded_AI_Or_Cloud_Secret`) and offline container capability drops (`id && capsh --print`), publishing `reports/cyber-range/scorecard.md` and `scorecard.json`.
@@ -133,6 +133,8 @@ python3 runner/cyber_range.py --domain all --mode deterministic-only
 ## 6. Repository File Reference
 
 * `action.yml`: Reusable GitHub Composite Action for PR/CI offline sandbox scanning.
+* `agents/targets.example.yaml`: Example company fleet repository list for nightly scheduled sweeps (`01:30 UTC`).
+* `runner/plan_targets.py`: Matrix planner resolving PR gates, pinned dispatches, `SECBOX_TARGET_REPOS`, `agents/targets.yaml`, and `secbox-task` Issues.
 * `runner/static_scan.py`: Offline Checkov, Trivy, Bandit, and Semgrep JSON runner + Before/After verifier.
 * `runner/overnight_runner.py`: Scope-checked remediation runner with worktrees, `--verify-fixes`, `--from-issues`, and draft PRs.
 * `runner/cyber_range.py`: 6-agent Purple-Team regression runner testing `rules/` against `labs/vulnerable-stack/`.

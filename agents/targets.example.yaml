@@ -1,0 +1,12 @@
+# Copy to agents/targets.yaml (or set the SECBOX_TARGET_REPOS GitHub Actions variable)
+# to automatically audit your company/organization repositories every night at 01:30 UTC (8:30 PM EST).
+targets:
+  - repo: "your-org/cloud-infra"
+    ref: "main"
+    paths: "terraform,k8s"
+    role: "cloud-sec"
+
+  - repo: "your-org/ai-mcp-server"
+    ref: "main"
+    paths: "."
+    role: "ai-sec"

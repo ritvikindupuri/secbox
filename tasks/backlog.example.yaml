@@ -5,11 +5,11 @@ tasks:
     agent: gemini
     status: pending
     target: "/opt/secbox"
-    target_paths: ".github,bootstrap"
+    target_paths: ".github,rules"
     prompt: >
-      Audit .github/workflows/cyber-audit.yml and bootstrap/ inside the sandbox using
-      `sandboxes/sandbox_ctl.py run-once --backend docker --network none --workspace . --cmd "checkov -d /workspace/.github --compact --soft-fail"`
-      and verify least-privilege CI/CD token permissions and host hardening.
+      Audit .github/workflows/cyber-audit.yml and rules/checkov/ inside the sandbox using
+      `sandboxes/sandbox_ctl.py run-once --backend docker --network none --workspace . --cmd "checkov -d /workspace/.github --external-checks-dir /rules/checkov --compact --soft-fail"`
+      and verify least-privilege CI/CD token permissions and workflow hardening.
 
   - id: container-sec-docker-audit
     role: container-sec

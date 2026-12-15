@@ -10,12 +10,14 @@ on:
       - "sandboxes/**"
       - "action.yml"
   schedule:
-    # Runs nightly at 01:30 UTC across queued `secbox-task` issues and core infra (never labs/)
+    # Runs nightly at 01:30 UTC (8:30 PM EST / 9:30 PM EDT):
+    # sweeps SECBOX_TARGET_REPOS, agents/targets.yaml, and open `secbox-task` issues
+    # (falls back to auditing secbox control-plane infra when no external targets exist).
     - cron: "30 1 * * *"
   workflow_dispatch:
     inputs:
       target_repo:
-        description: "Target repository (owner/repo, e.g. ritvikindupuri/AssumeBound). Leave blank for default."
+        description: "Target repository (owner/repo, e.g. ritvikindupuri/AssumeBound). Leave blank for default/fleet."
         required: false
         default: ""
         type: string
@@ -52,9 +54,41 @@ permissions:
   security-events: write
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - name: Checkout SecBox control plane
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Plan target matrix (PR gate, pinned dispatch, or nightly company fleet)
+        id: plan
+        env:
+          INPUT_TARGET_REPO: ${{ inputs.target_repo }}
+          INPUT_TARGET_REF: ${{ inputs.target_ref }}
+          INPUT_TARGET_PATHS: ${{ inputs.target_paths }}
+          INPUT_ROLE: ${{ inputs.role }}
+          INPUT_PROMPT: ${{ inputs.task_prompt }}
+          SECBOX_TARGET_REPOS: ${{ vars.SECBOX_TARGET_REPOS || '' }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python -m pip install --quiet pyyaml
+          python3 runner/plan_targets.py
+
   cyber-audit:
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
 
     steps:
       - name: Checkout SecBox control plane
@@ -82,7 +116,7 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
-          if [ -n "${GEMINI_API_KEY}" ] && [ "${{ github.event_name }}" != "pull_request" ]; then
+          if [ -n "${GEMINI_API_KEY}" ] && [ "${{ matrix.mode }}" != "pr" ]; then
             npm install -g @google/gemini-cli
           else
             echo "Skipping Gemini CLI install (PR gate mode or GEMINI_API_KEY unset)."
@@ -90,34 +124,31 @@ jobs:
 
       - name: Resolve and checkout pinned target workspace
         env:
-          INPUT_TARGET_REPO: ${{ inputs.target_repo }}
-          INPUT_TARGET_REF: ${{ inputs.target_ref }}
-          INPUT_TARGET_PATHS: ${{ inputs.target_paths }}
-          INPUT_PROMPT: ${{ inputs.task_prompt }}
-          INPUT_ROLE: ${{ inputs.role }}
+          TARGET_REPO_IN: ${{ matrix.target_repo }}
+          TARGET_REF_IN: ${{ matrix.target_ref }}
+          TARGET_PATHS_IN: ${{ matrix.target_paths }}
+          ROLE_IN: ${{ matrix.role }}
+          PROMPT_IN: ${{ matrix.task_prompt }}
+          MODE_IN: ${{ matrix.mode }}
+          ISSUE_NUM_IN: ${{ matrix.issue_number }}
           TARGET_TOKEN: ${{ secrets.SECBOX_TARGET_TOKEN || github.token }}
           SELF_REPO: ${{ github.repository }}
         run: |
           python3 - <<'PY'
-          import os, re, shutil, subprocess, yaml
+          import os, shutil, subprocess, yaml
           from pathlib import Path
 
           ws = Path(os.environ["GITHUB_WORKSPACE"])
           temp_dir = Path(os.environ["RUNNER_TEMP"])
-          target_repo = os.environ.get("INPUT_TARGET_REPO", "").strip()
-          target_ref = os.environ.get("INPUT_TARGET_REF", "").strip()
-          target_paths = os.environ.get("INPUT_TARGET_PATHS", "").strip()
-          prompt = os.environ.get("INPUT_PROMPT", "").strip()
-          role = os.environ.get("INPUT_ROLE", "").strip() or "container-sec"
+          target_repo = os.environ.get("TARGET_REPO_IN", "").strip()
+          target_ref = os.environ.get("TARGET_REF_IN", "").strip()
+          target_paths = os.environ.get("TARGET_PATHS_IN", "").strip()
+          role = os.environ.get("ROLE_IN", "").strip() or "container-sec"
+          prompt = os.environ.get("PROMPT_IN", "").strip()
+          mode = os.environ.get("MODE_IN", "").strip()
+          issue_num = os.environ.get("ISSUE_NUM_IN", "").strip()
           token = os.environ.get("TARGET_TOKEN", "").strip()
           self_repo = os.environ.get("SELF_REPO", "ritvikindupuri/secbox").strip()
-
-          if not target_repo and prompt:
-              m = re.search(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)", prompt)
-              if m:
-                  candidate = m.group(1).removesuffix(".git").rstrip(".,;:)")
-                  if candidate.lower() != self_repo.lower():
-                      target_repo = candidate
 
           target_ws = temp_dir / "target-workspace"
           if target_ws.exists():
@@ -157,26 +188,25 @@ jobs:
                   f"Perform a {role} audit of {effective_repo} at pinned commit {commit_sha} "
                   f"(paths: {effective_paths}) using reports/baseline-counts.json and in-sandbox checks."
               )
-              backlog_data = {
-                  "tasks": [{
-                      "id": "pinned-target-audit",
-                      "role": role,
-                      "agent": "gemini",
-                      "status": "pending",
-                      "target": str(scan_ws),
-                      "target_repo": effective_repo,
-                      "target_ref": commit_sha,
-                      "target_paths": effective_paths,
-                      "prompt": effective_prompt,
-                  }]
+              task_entry = {
+                  "id": f"audit-{os.environ.get('GITHUB_RUN_NUMBER', '0')}-{role}",
+                  "role": role,
+                  "agent": "gemini",
+                  "status": "pending",
+                  "target": str(scan_ws),
+                  "target_repo": effective_repo,
+                  "target_ref": commit_sha,
+                  "target_paths": effective_paths,
+                  "prompt": effective_prompt,
               }
-              backlog_path.write_text(yaml.safe_dump(backlog_data, sort_keys=False), encoding="utf-8")
+              if issue_num.isdigit():
+                  task_entry["issue_number"] = int(issue_num)
+              backlog_path.write_text(yaml.safe_dump({"tasks": [task_entry]}, sort_keys=False), encoding="utf-8")
           elif not backlog_path.exists():
               raw_backlog = (ws / "tasks" / "backlog.example.yaml").read_text(encoding="utf-8")
               backlog_path.write_text(raw_backlog.replace("/opt/secbox", str(ws)), encoding="utf-8")
 
-          env_out = Path(os.environ["GITHUB_ENV"])
-          with env_out.open("a", encoding="utf-8") as fh:
+          with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as fh:
               fh.write(f"SCAN_WORKSPACE={scan_ws}\n")
               fh.write(f"TARGET_REPO={effective_repo}\n")
               fh.write(f"TARGET_COMMIT_SHA={commit_sha}\n")
@@ -210,11 +240,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           ISSUE_FLAGS=""
-          if [ -z "${{ inputs.task_prompt }}" ] && [ -z "${{ inputs.target_repo }}" ] && [ "${{ github.event_name }}" != "pull_request" ]; then
+          if [ "${{ matrix.mode }}" = "self-audit" ]; then
             ISSUE_FLAGS="--from-issues --close-issues"
+          elif [ -n "${{ matrix.issue_number }}" ]; then
+            ISSUE_FLAGS="--close-issues"
           fi
 
-          if [ "${{ inputs.dry_run }}" = "true" ] || [ -z "${GEMINI_API_KEY}" ] || [ "${{ github.event_name }}" = "pull_request" ]; then
+          if [ "${{ inputs.dry_run }}" = "true" ] || [ -z "${GEMINI_API_KEY}" ] || [ "${{ matrix.mode }}" = "pr" ]; then
             python3 runner/overnight_runner.py --dry-run --worktree ${ISSUE_FLAGS}
           else
             git config user.name "secbox-bot"
@@ -232,17 +264,17 @@ jobs:
           fi
 
       - name: Post deterministic scan summary on Pull Request
-        if: github.event_name == 'pull_request' && hashFiles('reports/baseline-counts.json') != ''
+        if: matrix.mode == 'pr' && hashFiles('reports/baseline-counts.json') != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           COMMENT=$(python3 - <<'PY'
-          import json
+          import json, os
           from pathlib import Path
           data = json.loads(Path("reports/baseline-counts.json").read_text(encoding="utf-8"))
           lines = [
               "### SecBox Offline Sandbox Gate",
-              f"- **Pinned Commit:** `${{ env.TARGET_COMMIT_SHA }}`",
+              f"- **Pinned Commit:** `{os.environ.get('TARGET_COMMIT_SHA', '')}`",
               f"- **Total Findings:** `{data.get('total_findings', 0)}`",
               "",
               "| Scanner | Findings |",
@@ -261,12 +293,12 @@ jobs:
         uses: github/codeql-action/upload-sarif@v3
         with:
           sarif_file: reports/latest.sarif
-          category: secbox-pinned-audit
+          category: secbox-${{ matrix.job_id }}
 
       - name: Upload audit reports artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: cyber-audit-reports
+          name: cyber-audit-reports-${{ matrix.job_id }}
           path: reports/
           retention-days: 30
