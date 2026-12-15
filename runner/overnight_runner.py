@@ -17,6 +17,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -229,7 +230,8 @@ def build_prompt(task: dict[str, Any]) -> str:
         + "\n".join(pinned_lines)
         + "\n"
         f"Use `python3 {INFRA_DIR / 'sandboxes' / 'sandbox_ctl.py'}` for any tool execution.\n"
-        f"Inspect ONLY the authorized target and deterministic baseline outputs in `{REPORTS_DIR}` "
+        f"Read `{REPORTS_DIR / 'baseline-counts.json'}` and `{REPORTS_DIR / 'baseline-top-findings.md'}` first "
+        "(do NOT read full raw `baseline-*.json` files). Inspect ONLY key files inside the authorized target "
         "(do NOT scan `labs/vulnerable-stack/`).\n\n"
         f"Task Objective:\n{objective}\n\n"
         "Return a concise Markdown report citing exact file paths, line numbers, commit SHA, "
@@ -342,14 +344,21 @@ def run_task(
 
     sub_env = os.environ.copy()
     sub_env.setdefault("GEMINI_CLI_TRUST_WORKSPACE", "true")
-    proc = subprocess.run(
-        cmd,
-        cwd=str(workdir),
-        env=sub_env,
-        text=True,
-        capture_output=True,
-        timeout=timeout_sec,
-    )
+    for attempt in range(2):
+        proc = subprocess.run(
+            cmd,
+            cwd=str(workdir),
+            env=sub_env,
+            text=True,
+            capture_output=True,
+            timeout=timeout_sec,
+        )
+        combined = (proc.stderr or "") + (proc.stdout or "")
+        if proc.returncode != 0 and attempt == 0 and ("429" in combined or "rate-limit" in combined.lower()):
+            print(f"[warn] Task `{task_id}` hit 429 rate limit; retrying once after 62s...", file=sys.stderr)
+            time.sleep(62)
+            continue
+        break
     status = "done" if proc.returncode == 0 else "failed"
     if status != "done":
         err_preview = (proc.stderr or proc.stdout or "").strip()[-1000:]

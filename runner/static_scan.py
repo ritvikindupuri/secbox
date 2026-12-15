@@ -115,6 +115,67 @@ def _count_semgrep(raw: str) -> int:
     return len(data.get("results", []) or [])
 
 
+def _build_top_findings_digest(parsed: dict[str, Any], limit_per_tool: int = 12) -> str:
+    """Summarize top deduplicated findings cleanly so LLMs stay within token limits."""
+    lines = ["# Deterministic Top Findings Digest", ""]
+
+    def add_section(title: str, rows: list[str]) -> None:
+        lines.append(f"## {title} (showing up to {limit_per_tool})")
+        if not rows:
+            lines.append("- None")
+        else:
+            seen: set[str] = set()
+            for r in rows:
+                if r not in seen:
+                    seen.add(r)
+                    lines.append(f"- {r}")
+                if len(seen) >= limit_per_tool:
+                    break
+        lines.append("")
+
+    # Checkov
+    ckv_rows: list[str] = []
+    ckv_data = parsed.get("checkov")
+    blocks = ckv_data if isinstance(ckv_data, list) else ([ckv_data] if isinstance(ckv_data, dict) else [])
+    for b in blocks:
+        for f in (b.get("results", {}).get("failed_checks", []) or []):
+            ckv_rows.append(f"`{f.get('check_id')}` `{f.get('file_path')}` L{f.get('file_line_range')}: {f.get('check_name')}")
+    add_section("Checkov", ckv_rows)
+
+    # Trivy Config & Secrets
+    trv_rows: list[str] = []
+    for key in ("trivy_config", "trivy_secrets"):
+        tdata = parsed.get(key)
+        if not isinstance(tdata, dict):
+            continue
+        for res in tdata.get("Results", []) or []:
+            tgt = res.get("Target", "")
+            for m in res.get("Misconfigurations", []) or []:
+                trv_rows.append(f"`{m.get('ID')}` [{m.get('Severity')}] `{tgt}`: {m.get('Title')}")
+            for s in res.get("Secrets", []) or []:
+                trv_rows.append(f"`{s.get('RuleID')}` [{s.get('Severity')}] `{tgt}` L{s.get('StartLine')}: {s.get('Title')}")
+    add_section("Trivy", trv_rows)
+
+    # Bandit
+    bnd_rows: list[str] = []
+    bdata = parsed.get("bandit")
+    if isinstance(bdata, dict):
+        for r in bdata.get("results", []) or []:
+            bnd_rows.append(f"`{r.get('test_id')}` [{r.get('issue_severity')}] `{r.get('filename')}` L{r.get('line_number')}: {r.get('issue_text')}")
+    add_section("Bandit", bnd_rows)
+
+    # Semgrep
+    sg_rows: list[str] = []
+    sdata = parsed.get("semgrep")
+    if isinstance(sdata, dict):
+        for r in sdata.get("results", []) or []:
+            ln = (r.get("start") or {}).get("line", "?")
+            sg_rows.append(f"`{r.get('check_id')}` `{r.get('path')}` L{ln}")
+    add_section("Semgrep", sg_rows)
+
+    return "\n".join(lines)[:8000]
+
+
 def run_suite(
     workspace: Path,
     out_dir: Path,
@@ -142,6 +203,7 @@ def run_suite(
     ]
 
     counts: dict[str, int] = {}
+    parsed_outputs: dict[str, Any] = {}
     for name, inner_cmd, counter in tools:
         # Respect exclude_labs even for multi-dir trivy scans inside secbox self-audit.
         if name.startswith("trivy") and len(container_paths) > 1 and exclude_labs and workspace.resolve() == INFRA_DIR.resolve():
@@ -149,6 +211,10 @@ def run_suite(
         raw = _run_docker_tool(workspace, rules_dir, inner_cmd, dry_run=dry_run)
         (out_dir / f"{label}-{name}.json").write_text(raw, encoding="utf-8")
         counts[name] = 0 if dry_run else counter(raw)
+        parsed_outputs[name] = None if dry_run else _extract_json(raw)
+
+    digest_md = _build_top_findings_digest(parsed_outputs)
+    (out_dir / f"{label}-top-findings.md").write_text(digest_md, encoding="utf-8")
 
     summary = {
         "label": label,
