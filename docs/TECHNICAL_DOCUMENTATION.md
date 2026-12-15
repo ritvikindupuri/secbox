@@ -115,6 +115,16 @@ tasks:
       Audit docker/Dockerfile.cyber-toolbox and verify non-root capability drops.
 ```
 
+### `agents/targets.yaml`
+
+```yaml
+targets:
+  - repo: "your-org/cloud-infra"
+    ref: "main"
+    paths: "terraform,k8s"
+    role: "cloud-sec"
+```
+
 ### CLI Reference
 
 ```bash

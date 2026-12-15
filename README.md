@@ -206,7 +206,7 @@ SecBox checks out only that pinned commit into an isolated temporary workspace, 
 When `GEMINI_API_KEY` is present on manual or scheduled runs, `overnight_runner.py --verify-fixes`:
 1. Captures the deterministic `Before` scanner counts across all tools.
 2. Applies specialist patches inside `worktrees/<task-id>`.
-3. Re-runs the exact same offline suite (`After`) and appends a verification table (`VERIFIED_CLEAN`, `VERIFIED_REDUCTION`, `NO_CHANGE`, or `REGRESSION`) to `reports/<task-id>.md` and Draft PR descriptions.
+3. Re-runs the exact same offline suite (`After`) and appends a verification table (`VERIFIED_CLEAN`, `VERIFIED_REDUCTION`, `NO_CHANGE`, or `REGRESSION`) to `reports/<task-id>.md`. On self-audits inside `secbox`, verified changes automatically open Draft PRs; external `target_repo` audits output reports, verification deltas, and SARIF inside `secbox` without pushing branches into external repositories.
 
 ### 3. Extend Shared Detection-as-Code Rules
 
