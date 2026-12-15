@@ -113,12 +113,24 @@ def notify_phone(title: str, message: str, priority: str = "default") -> None:
         print(f"[warn] ntfy notification skipped ({endpoint}): {exc}", file=sys.stderr)
 
 
-def build_agent_command(agent: str, full_prompt: str) -> list[str]:
+def _gemini_model_candidates() -> list[str]:
+    """Return primary model followed by distinct fallback models for daily quota resilience."""
+    primary = os.environ.get("GEMINI_MODEL", "gemini-4-hydrogen").strip() or "gemini-4-hydrogen"
+    raw_fallbacks = os.environ.get("GEMINI_FALLBACK_MODELS", "gemini-2.5-flash,gemini-2.5-flash-lite")
+    models = [primary] + [m.strip() for m in raw_fallbacks.split(",") if m.strip()]
+    seen: list[str] = []
+    for m in models:
+        if m not in seen:
+            seen.append(m)
+    return seen
+
+
+def build_agent_command(agent: str, full_prompt: str, model_override: str | None = None) -> list[str]:
     """Construct headless CLI invocation for agy or gemini."""
     if agent == "agy":
         return ["agy", "-p", full_prompt, "--output-format", "text"]
     if agent == "gemini":
-        model = os.environ.get("GEMINI_MODEL", "gemini-4-hydrogen").strip() or "gemini-4-hydrogen"
+        model = model_override or _gemini_model_candidates()[0]
         return ["gemini", "-p", full_prompt, "--model", model, "--output-format", "text", "--yolo", "--skip-trust"]
     raise ValueError(f"Unsupported agent '{agent}'. Use 'agy' or 'gemini'.")
 
@@ -224,16 +236,22 @@ def build_prompt(task: dict[str, Any]) -> str:
         pinned_lines.append(f"Pinned Commit/Ref: `{task['target_ref']}`")
     if task.get("target_paths"):
         pinned_lines.append(f"Target Paths: `{task['target_paths']}`")
+    digest_block = ""
+    counts_file = REPORTS_DIR / "baseline-counts.json"
+    top_file = REPORTS_DIR / "baseline-top-findings.md"
+    if counts_file.exists():
+        digest_block += f"\nBaseline Counts:\n```json\n{counts_file.read_text(encoding='utf-8')[:1500]}\n```\n"
+    if top_file.exists():
+        digest_block += f"\nTop Findings Digest:\n{top_file.read_text(encoding='utf-8')[:4500]}\n"
+
     return (
-        f"You are acting as the `{role}` specialist.\n"
-        f"Read and strictly follow `{AGENTS_DOC}`.\n"
+        f"You are acting as the `{role}` specialist (follow `{AGENTS_DOC}`).\n"
         + "\n".join(pinned_lines)
         + "\n"
-        f"Use `python3 {INFRA_DIR / 'sandboxes' / 'sandbox_ctl.py'}` for any tool execution.\n"
-        f"Read `{REPORTS_DIR / 'baseline-counts.json'}` and `{REPORTS_DIR / 'baseline-top-findings.md'}` first "
-        "(do NOT read full raw `baseline-*.json` files). Inspect ONLY key files inside the authorized target "
-        "(do NOT scan `labs/vulnerable-stack/`).\n\n"
-        f"Task Objective:\n{objective}\n\n"
+        "Inspect ONLY the top flagged files in the authorized target (do NOT read huge `reports/*.json` files or scan `labs/vulnerable-stack/`). "
+        "Keep tool calls minimal.\n"
+        + digest_block
+        + f"\nTask Objective:\n{objective}\n\n"
         "Return a concise Markdown report citing exact file paths, line numbers, commit SHA, "
         "Evidence, and Recommended Next Actions."
     )
@@ -344,21 +362,34 @@ def run_task(
 
     sub_env = os.environ.copy()
     sub_env.setdefault("GEMINI_CLI_TRUST_WORKSPACE", "true")
-    for attempt in range(2):
-        proc = subprocess.run(
-            cmd,
-            cwd=str(workdir),
-            env=sub_env,
-            text=True,
-            capture_output=True,
-            timeout=timeout_sec,
-        )
-        combined = (proc.stderr or "") + (proc.stdout or "")
-        if proc.returncode != 0 and attempt == 0 and ("429" in combined or "rate-limit" in combined.lower()):
-            print(f"[warn] Task `{task_id}` hit 429 rate limit; retrying once after 62s...", file=sys.stderr)
-            time.sleep(62)
-            continue
-        break
+    models = _gemini_model_candidates() if agent == "gemini" else [None]
+    proc: subprocess.CompletedProcess[str] | None = None
+    for idx, model_name in enumerate(models):
+        run_cmd = build_agent_command(agent, prompt, model_override=model_name)
+        for attempt in range(2):
+            proc = subprocess.run(
+                run_cmd,
+                cwd=str(workdir),
+                env=sub_env,
+                text=True,
+                capture_output=True,
+                timeout=timeout_sec,
+            )
+            combined = (proc.stderr or "") + (proc.stdout or "")
+            if proc.returncode == 0:
+                break
+            if "daily quota" in combined.lower() or "free_tier_requests" in combined.lower():
+                if idx + 1 < len(models):
+                    print(f"[warn] Model `{model_name}` hit daily quota; falling back to `{models[idx + 1]}`...", file=sys.stderr)
+                break
+            if attempt == 0 and ("429" in combined or "rate-limit" in combined.lower()):
+                print(f"[warn] Task `{task_id}` hit 429 TPM rate limit; retrying once after 62s...", file=sys.stderr)
+                time.sleep(62)
+                continue
+            break
+        if proc and proc.returncode == 0:
+            break
+    assert proc is not None
     status = "done" if proc.returncode == 0 else "failed"
     if status != "done":
         err_preview = (proc.stderr or proc.stdout or "").strip()[-1000:]
