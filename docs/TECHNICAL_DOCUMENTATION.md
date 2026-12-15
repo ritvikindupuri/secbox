@@ -30,7 +30,7 @@ Autonomous remediation agents inspect untrusted source repositories, IaC manifes
 
 Instead of trusting LLM claims that a vulnerability was fixed, `runner/overnight_runner.py --verify-fixes` pairs Gemini CLI with `runner/static_scan.py`:
 
-1. **Before-Scan:** Runs Checkov (with `rules/checkov/`), Trivy (`config` + `fs --scanners misconfig,secret`), Bandit, and offline Semgrep (`rules/semgrep/secbox-ai-mcp.yaml`) inside `--network none` Docker and records structured JSON counts (`baseline-counts.json`).
+1. **Before-Scan:** Runs Checkov (with `rules/checkov/`), Trivy (`config` + `fs --scanners secret`), Bandit, and offline Semgrep (`rules/semgrep/secbox-ai-mcp.yaml`) inside `--network none` Docker and records structured JSON counts (`baseline-counts.json`).
 2. **Isolated Remediation:** Runs `gemini --headless` inside a dedicated task Git worktree (`worktrees/<task-id>`, branch `agent/<task-id>`).
 3. **After-Scan & Verdict:** Re-runs the exact same offline JSON scanner suite post-edit and computes `compare_scans(before, after)`:
    - `VERIFIED_CLEAN`: `before > 0` and `after == 0`

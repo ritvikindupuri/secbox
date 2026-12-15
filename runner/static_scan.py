@@ -136,7 +136,7 @@ def run_suite(
     tools: list[tuple[str, str, Any]] = [
         ("checkov", f"checkov {checkov_dirs}{ext_checkov} --output json --soft-fail", _count_checkov),
         ("trivy_config", f"trivy config --format json {container_paths[0]}" if len(container_paths) == 1 else "trivy config --format json /workspace", _count_trivy),
-        ("trivy_secrets", f"trivy fs --scanners misconfig,secret --format json {container_paths[0]}" if len(container_paths) == 1 else "trivy fs --scanners misconfig,secret --format json /workspace", _count_trivy),
+        ("trivy_secrets", f"trivy fs --scanners secret --format json {container_paths[0]}" if len(container_paths) == 1 else "trivy fs --scanners secret --format json /workspace", _count_trivy),
         ("bandit", f"bandit -r {joined_paths} -f json -q || true", _count_bandit),
         ("semgrep", f"semgrep --config {semgrep_cfg} --json --quiet {joined_paths} || true", _count_semgrep),
     ]

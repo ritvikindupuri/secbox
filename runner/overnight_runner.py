@@ -118,7 +118,7 @@ def build_agent_command(agent: str, full_prompt: str) -> list[str]:
         return ["agy", "-p", full_prompt, "--output-format", "text"]
     if agent == "gemini":
         model = os.environ.get("GEMINI_MODEL", "gemini-4-hydrogen").strip() or "gemini-4-hydrogen"
-        return ["gemini", "--headless", "-p", full_prompt, "--model", model]
+        return ["gemini", "-p", full_prompt, "--model", model, "--output-format", "text", "--yolo"]
     raise ValueError(f"Unsupported agent '{agent}'. Use 'agy' or 'gemini'.")
 
 
@@ -348,6 +348,9 @@ def run_task(
         timeout=timeout_sec,
     )
     status = "done" if proc.returncode == 0 else "failed"
+    if status != "done":
+        err_preview = (proc.stderr or proc.stdout or "").strip()[-1000:]
+        print(f"[ERROR] Task `{task_id}` agent exited {proc.returncode}: {err_preview}", file=sys.stderr)
 
     verification_md = ""
     if status == "done" and verify_ws and pre_scan is not None:
@@ -479,7 +482,8 @@ def main(argv: list[str] | None = None) -> int:
     if not args.dry_run and summary_lines:
         notify_phone("Overnight Cyber Run Complete", "\n".join(summary_lines))
 
-    return 0
+    has_error = any(item.get("status") in ("failed", "regression", "timeout") for item in sarif_items)
+    return 1 if has_error else 0
 
 
 if __name__ == "__main__":
