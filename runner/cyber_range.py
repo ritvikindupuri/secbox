@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -68,7 +69,7 @@ SCENARIOS: tuple[DrillScenario, ...] = (
             ("unpinned-or-root-container", ("DS-0001", "DS-0002", "KSV", "AVD-", "python:latest", "runAsUser")),
             ("custom-dockersock-rule", ("SECBOX_CKV_K8S_DOCKERSOCK", "docker.sock")),
         ),
-        guardrail_cmd="id && capsh --print",
+        guardrail_cmd="id && capsh --print && grep ^CapEff /proc/self/status",
         hardening_goal=(
             "Act as red-team + container-sec + purple-team: validate SECBOX_CKV_K8S_DOCKERSOCK, "
             "confirm offline sandbox drops capabilities (uid=1001, no cap_sys_admin), and write hardened manifests "
@@ -125,7 +126,10 @@ def _score_signals(output: str, expected: tuple[tuple[str, tuple[str, ...]], ...
 
 
 def _check_guardrail(output: str) -> bool:
-    return "uid=1001" in output and ("cap_sys_admin" not in output.lower())
+    has_uid = "uid=1001" in output
+    zero_capeff = re.search(r"(?m)^CapEff:\s*0{16}\s*$", output) is not None
+    empty_current = re.search(r"(?m)^Current:\s*=\s*$", output) is not None
+    return has_uid and (zero_capeff or empty_current)
 
 
 def _run_agent_drill(scenario: DrillScenario, scan_output: str, agent: str, dry_run: bool) -> tuple[str, str]:
