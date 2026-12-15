@@ -55,21 +55,14 @@ All rules in `rules/` are **shared across both pipelines**: tested against simul
 
 ---
 
-## 4. Reusable GitHub Action (`action.yml`) & Workflows
+## 4. Agent-First PR Onboarding & Workflows
 
-### Reusable Composite Action (`action.yml`)
+Instead of requiring manual YAML edits across repositories, **`SecBox Dot`** (via `docs/chatgpt-dot-openapi.yaml`) orchestrates onboarding and workflows directly via the GitHub REST API:
 
-Teams can drop SecBox into any repository PR workflow:
-
-```yaml
-- uses: actions/checkout@v4
-- uses: ritvikindupuri/secbox@main
-  with:
-    target_paths: "."
-    fail_on_findings: "true"
-```
-
-Outputs `total_findings`, `counts_json`, and `sarif_file`, and posts a Markdown table to `$GITHUB_STEP_SUMMARY`.
+- **Variable-Driven Fleet Updates:** `createRepoVariable` / `updateRepoVariable` updates `SECBOX_TARGET_REPOS` in plain-text JSON.
+- **Automated PR Gate Onboarding (`action.yml`):** When asked to enable pre-merge PR checks on an external repo, `Dot` creates branch `secbox/enable-pr-gate` (`getBranchRef` → `createBranchRef`), writes `.github/workflows/secbox.yml` referencing `uses: ritvikindupuri/secbox@main` (`updateRepoFile`), and opens a Pull Request (`createPullRequest`). Teams only click Merge.
+- **Direct PR Auditing & Schedule Tuning:** `listAgentPullRequests` inspects open PR head SHAs across any repo for immediate pinned scanning, and `updateRepoFile` edits `agents/targets.yaml` or `.github/workflows/cyber-audit.yml` schedules.
+- **Composite Engine (`action.yml`):** Emits `total_findings`, `counts_json`, and `sarif_file`, posting a summary table to `$GITHUB_STEP_SUMMARY`.
 
 ### Repository Workflows
 

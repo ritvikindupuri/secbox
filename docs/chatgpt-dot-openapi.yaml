@@ -1,10 +1,12 @@
 openapi: 3.1.0
 info:
-  title: SecBox — ChatGPT Dot Controller
+  title: SecBox — ChatGPT Dot Orchestrator
   description: >
-    Allows a ChatGPT Custom GPT ("Dot") on your phone to trigger Nightly Cyber Agent Audit
-    runs, check live workflow status, inspect open fix PRs, and queue new tasks via GitHub Issues.
-  version: 1.0.0
+    Allows a ChatGPT Custom GPT ("Dot") to orchestrate SecBox in natural language:
+    trigger pinned audits and Cyber Range drills, inspect runs and open PRs across repos,
+    update target fleet variables and cron schedules, and open onboarding PRs adding
+    automated SecBox PR checks to target repositories.
+  version: 1.1.0
 servers:
   - url: https://api.github.com
 paths:
@@ -131,32 +133,6 @@ paths:
       responses:
         "200":
           description: Recent workflow runs
-  /repos/{owner}/{repo}/pulls:
-    get:
-      operationId: listAgentPullRequests
-      summary: List open pull requests created by cyber agents
-      parameters:
-        - name: owner
-          in: path
-          required: true
-          schema:
-            type: string
-            default: ritvikindupuri
-        - name: repo
-          in: path
-          required: true
-          schema:
-            type: string
-            default: secbox
-        - name: state
-          in: query
-          required: false
-          schema:
-            type: string
-            default: open
-      responses:
-        "200":
-          description: Open pull requests
   /repos/{owner}/{repo}/issues:
     post:
       operationId: createCyberTaskIssue
@@ -272,6 +248,246 @@ paths:
       responses:
         "200":
           description: File content or directory listing
+    put:
+      operationId: updateRepoFile
+      summary: Create or update a repository file (base64 content; include sha when updating existing file)
+      parameters:
+        - name: owner
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: repo
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: path
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - message
+                - content
+              properties:
+                message:
+                  type: string
+                  description: Commit message
+                content:
+                  type: string
+                  description: Base64-encoded UTF-8 file contents
+                sha:
+                  type: string
+                  description: Blob SHA from getRepoContents (required when updating an existing file)
+                branch:
+                  type: string
+                  description: Target branch (defaults to repository default branch)
+      responses:
+        "200":
+          description: File updated
+        "201":
+          description: File created
+  /repos/{owner}/{repo}/pulls:
+    get:
+      operationId: listAgentPullRequests
+      summary: List open pull requests on SecBox or any target repository (returns head ref and commit SHA)
+      parameters:
+        - name: owner
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: repo
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+            default: open
+      responses:
+        "200":
+          description: Pull requests with head branch and commit SHA
+    post:
+      operationId: createPullRequest
+      summary: Open a pull request (e.g., to install SecBox PR checks in a target repo)
+      parameters:
+        - name: owner
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: repo
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - title
+                - head
+                - base
+              properties:
+                title:
+                  type: string
+                head:
+                  type: string
+                  description: Source branch name (e.g. secbox/enable-pr-gate)
+                base:
+                  type: string
+                  description: Target branch name (e.g. main)
+                body:
+                  type: string
+      responses:
+        "201":
+          description: Pull request created
+  /repos/{owner}/{repo}/git/ref/heads/{branch}:
+    get:
+      operationId: getBranchRef
+      summary: Get commit SHA of a branch head before creating a new branch
+      parameters:
+        - name: owner
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: repo
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: branch
+          in: path
+          required: true
+          schema:
+            type: string
+            default: main
+      responses:
+        "200":
+          description: Branch ref object with object.sha
+  /repos/{owner}/{repo}/git/refs:
+    post:
+      operationId: createBranchRef
+      summary: Create a new branch in a repository
+      parameters:
+        - name: owner
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: repo
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - ref
+                - sha
+              properties:
+                ref:
+                  type: string
+                  description: Full git ref, e.g. refs/heads/secbox/enable-pr-gate
+                sha:
+                  type: string
+                  description: Base commit SHA from getBranchRef
+      responses:
+        "201":
+          description: Branch created
+  /repos/{owner}/{repo}/actions/variables:
+    post:
+      operationId: createRepoVariable
+      summary: Create a plain-text GitHub Actions repository variable (e.g. SECBOX_TARGET_REPOS)
+      parameters:
+        - name: owner
+          in: path
+          required: true
+          schema:
+            type: string
+            default: ritvikindupuri
+        - name: repo
+          in: path
+          required: true
+          schema:
+            type: string
+            default: secbox
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+                - value
+              properties:
+                name:
+                  type: string
+                value:
+                  type: string
+      responses:
+        "201":
+          description: Variable created
+  /repos/{owner}/{repo}/actions/variables/{name}:
+    patch:
+      operationId: updateRepoVariable
+      summary: Update an existing GitHub Actions repository variable (plain text, no base64 needed)
+      parameters:
+        - name: owner
+          in: path
+          required: true
+          schema:
+            type: string
+            default: ritvikindupuri
+        - name: repo
+          in: path
+          required: true
+          schema:
+            type: string
+            default: secbox
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+            default: SECBOX_TARGET_REPOS
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+                - value
+              properties:
+                name:
+                  type: string
+                value:
+                  type: string
+      responses:
+        "204":
+          description: Variable updated
 components:
   securitySchemes:
     bearerAuth:
