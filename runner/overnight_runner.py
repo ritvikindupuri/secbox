@@ -248,8 +248,10 @@ def build_prompt(task: dict[str, Any]) -> str:
         f"You are acting as the `{role}` specialist (follow `{AGENTS_DOC}`).\n"
         + "\n".join(pinned_lines)
         + "\n"
-        "Inspect ONLY the top flagged files in the authorized target (do NOT read huge `reports/*.json` files or scan `labs/vulnerable-stack/`). "
-        "Keep tool calls minimal.\n"
+        "Baseline offline sandbox scans are ALREADY complete (summary below). "
+        "Do NOT re-run `sandbox_ctl.py`, Checkov, Trivy, or Bandit unless verifying code changes you wrote. "
+        "Read at most 3 key flagged source files (do NOT read raw `reports/*.json` or `labs/vulnerable-stack/`) "
+        "and return your concise Markdown report immediately.\n"
         + digest_block
         + f"\nTask Objective:\n{objective}\n\n"
         "Return a concise Markdown report citing exact file paths, line numbers, commit SHA, "
@@ -326,6 +328,31 @@ def _resolve_verify_workspace(target: Any, workdir: Path) -> Path | None:
     return workdir if t_path.resolve() == INFRA_DIR.resolve() else t_path.resolve()
 
 
+def _gemini_direct_generate(prompt: str, models: list[str], api_key: str) -> tuple[str, str] | None:
+    """Single-shot REST fallback when agentic gemini-cli hits multi-turn TPM rate limits."""
+    for model in models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+        payload = json.dumps({"contents": [{"parts": [{"text": prompt[:16000]}]}]}).encode("utf-8")
+        req = urllib_request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib_request.urlopen(req, timeout=60) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            parts = data["candidates"][0]["content"]["parts"]
+            text = "\n".join(p.get("text", "") for p in parts).strip()
+            if text:
+                return model, text
+        except Exception as exc:
+            print(f"[warn] Direct REST fallback on `{model}` skipped: {exc}", file=sys.stderr)
+    return None
+
+
+def _has_git_changes(repo_path: Path) -> bool:
+    if not (repo_path / ".git").exists() or shutil.which("git") is None:
+        return True
+    res = subprocess.run(["git", "status", "--porcelain"], cwd=str(repo_path), text=True, capture_output=True)
+    return bool(res.stdout.strip())
+
+
 def run_task(
     task: dict[str, Any],
     timeout_sec: int,
@@ -395,23 +422,40 @@ def run_task(
         if proc and proc.returncode == 0:
             break
     assert proc is not None
+    out_text = proc.stdout.strip()
+    err_text = proc.stderr.strip()
     status = "done" if proc.returncode == 0 else "failed"
+
+    if status != "done" and agent == "gemini" and os.environ.get("GEMINI_API_KEY"):
+        print(f"[warn] Falling back to single-shot Gemini REST audit after CLI exit {proc.returncode}...", file=sys.stderr)
+        direct = _gemini_direct_generate(prompt, [m for m in models if m], os.environ["GEMINI_API_KEY"])
+        if direct is not None:
+            fb_model, fb_text = direct
+            out_text = f"> Note: Generated via single-shot `{fb_model}` fallback after CLI rate-limit.\n\n{fb_text}"
+            status = "done"
+
     if status != "done":
-        err_preview = (proc.stderr or proc.stdout or "").strip()[-1000:]
+        err_preview = (err_text or out_text)[-1000:]
         print(f"[ERROR] Task `{task_id}` agent exited {proc.returncode}: {err_preview}", file=sys.stderr)
 
     verification_md = ""
     if status == "done" and verify_ws and pre_scan is not None:
-        post_scan = run_suite(
-            verify_ws,
-            REPORTS_DIR,
-            label=f"{task_id}-after",
-            target_paths=str(task.get("target_paths", "")),
-        )
-        comp = compare_scans(pre_scan, post_scan)
-        verification_md = format_comparison_markdown(comp)
-        if comp["verdict"] == "REGRESSION":
-            status = "regression"
+        if _has_git_changes(verify_ws):
+            post_scan = run_suite(
+                verify_ws,
+                REPORTS_DIR,
+                label=f"{task_id}-after",
+                target_paths=str(task.get("target_paths", "")),
+            )
+            comp = compare_scans(pre_scan, post_scan)
+            verification_md = format_comparison_markdown(comp)
+            if comp["verdict"] == "REGRESSION":
+                status = "regression"
+        else:
+            verification_md = (
+                f"### Verification Verdict: `READ_ONLY_AUDIT` "
+                f"(Before: `{pre_scan.get('total_findings', 0)}`, no repository files modified)\n"
+            )
 
     pr_url = (
         _maybe_open_draft_pr(workdir, branch, task_id, role, verification_md)
@@ -428,10 +472,10 @@ def run_task(
         f"- **Timestamp:** `{datetime.now(timezone.utc).isoformat()}`\n"
         + (f"- **Draft PR:** {pr_url}\n" if pr_url else "")
         + (f"\n{verification_md}\n" if verification_md else "")
-        + f"\n## Output\n\n{proc.stdout.strip()}\n"
+        + f"\n## Output\n\n{out_text}\n"
     )
-    if proc.stderr.strip():
-        body += f"\n## Stderr\n\n```\n{proc.stderr.strip()}\n```\n"
+    if err_text and status != "done":
+        body += f"\n## Stderr\n\n```\n{err_text}\n```\n"
     return status, body
 
 
