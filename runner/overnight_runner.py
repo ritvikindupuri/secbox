@@ -118,7 +118,7 @@ def build_agent_command(agent: str, full_prompt: str) -> list[str]:
         return ["agy", "-p", full_prompt, "--output-format", "text"]
     if agent == "gemini":
         model = os.environ.get("GEMINI_MODEL", "gemini-4-hydrogen").strip() or "gemini-4-hydrogen"
-        return ["gemini", "-p", full_prompt, "--model", model, "--output-format", "text", "--yolo"]
+        return ["gemini", "-p", full_prompt, "--model", model, "--output-format", "text", "--yolo", "--skip-trust"]
     raise ValueError(f"Unsupported agent '{agent}'. Use 'agy' or 'gemini'.")
 
 
@@ -229,7 +229,7 @@ def build_prompt(task: dict[str, Any]) -> str:
         + "\n".join(pinned_lines)
         + "\n"
         f"Use `python3 {INFRA_DIR / 'sandboxes' / 'sandbox_ctl.py'}` for any tool execution.\n"
-        "Inspect ONLY the authorized target and deterministic baseline outputs in `reports/` "
+        f"Inspect ONLY the authorized target and deterministic baseline outputs in `{REPORTS_DIR}` "
         "(do NOT scan `labs/vulnerable-stack/`).\n\n"
         f"Task Objective:\n{objective}\n\n"
         "Return a concise Markdown report citing exact file paths, line numbers, commit SHA, "
@@ -340,9 +340,12 @@ def run_task(
             target_paths=str(task.get("target_paths", "")),
         )
 
+    sub_env = os.environ.copy()
+    sub_env.setdefault("GEMINI_CLI_TRUST_WORKSPACE", "true")
     proc = subprocess.run(
         cmd,
         cwd=str(workdir),
+        env=sub_env,
         text=True,
         capture_output=True,
         timeout=timeout_sec,
