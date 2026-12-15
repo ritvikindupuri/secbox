@@ -14,6 +14,7 @@ import fnmatch
 import ipaddress
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -21,6 +22,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib import error as urllib_error
 from urllib import request as urllib_request
 
 import yaml
@@ -224,6 +226,30 @@ def _comment_and_close_issue(repo: str, token: str | None, issue_number: int, st
         print(f"[warn] Failed to update issue #{issue_number}: {exc}", file=sys.stderr)
 
 
+def _collect_flagged_excerpts(target_root: Path, digest_text: str, max_files: int = 3) -> str:
+    """Include concise snippets of top flagged files so single-shot audits cite real code."""
+    if not target_root.exists():
+        return ""
+    excerpts: list[str] = []
+    seen: set[str] = set()
+    for match in re.finditer(r"`/workspace/([^`\s]+)`|`([^`\s]+\.(?:py|tf|yaml|yml|dockerfile|Dockerfile))`", digest_text):
+        rel = (match.group(1) or match.group(2) or "").lstrip("/")
+        if not rel or rel in seen:
+            continue
+        candidate = (target_root / rel).resolve()
+        if not candidate.is_file() or not str(candidate).startswith(str(target_root.resolve())):
+            continue
+        seen.add(rel)
+        try:
+            snippet = "\n".join(candidate.read_text(encoding="utf-8", errors="replace").splitlines()[:60])
+        except OSError:
+            continue
+        excerpts.append(f"### `{rel}` (lines 1-60)\n```\n{snippet[:1800]}\n```")
+        if len(excerpts) >= max_files:
+            break
+    return ("\n## Flagged File Excerpts\n\n" + "\n\n".join(excerpts) + "\n") if excerpts else ""
+
+
 def build_prompt(task: dict[str, Any]) -> str:
     """Combine role context, AGENTS.md rules, pinned target metadata, and task objective."""
     role = task.get("role", "blue-team")
@@ -241,8 +267,12 @@ def build_prompt(task: dict[str, Any]) -> str:
     top_file = REPORTS_DIR / "baseline-top-findings.md"
     if counts_file.exists():
         digest_block += f"\nBaseline Counts:\n```json\n{counts_file.read_text(encoding='utf-8')[:1500]}\n```\n"
+    top_text = ""
     if top_file.exists():
-        digest_block += f"\nTop Findings Digest:\n{top_file.read_text(encoding='utf-8')[:4500]}\n"
+        top_text = top_file.read_text(encoding="utf-8")[:4500]
+        digest_block += f"\nTop Findings Digest:\n{top_text}\n"
+    if target and Path(str(target)).exists():
+        digest_block += _collect_flagged_excerpts(Path(str(target)), top_text)
 
     return (
         f"You are acting as the `{role}` specialist (follow `{AGENTS_DOC}`).\n"
@@ -250,8 +280,7 @@ def build_prompt(task: dict[str, Any]) -> str:
         + "\n"
         "Baseline offline sandbox scans are ALREADY complete (summary below). "
         "Do NOT re-run `sandbox_ctl.py`, Checkov, Trivy, or Bandit unless verifying code changes you wrote. "
-        "Read at most 3 key flagged source files (do NOT read raw `reports/*.json` or `labs/vulnerable-stack/`) "
-        "and return your concise Markdown report immediately.\n"
+        "Return your concise Markdown report immediately.\n"
         + digest_block
         + f"\nTask Objective:\n{objective}\n\n"
         "Return a concise Markdown report citing exact file paths, line numbers, commit SHA, "
@@ -329,20 +358,32 @@ def _resolve_verify_workspace(target: Any, workdir: Path) -> Path | None:
 
 
 def _gemini_direct_generate(prompt: str, models: list[str], api_key: str) -> tuple[str, str] | None:
-    """Single-shot REST fallback when agentic gemini-cli hits multi-turn TPM rate limits."""
+    """Single-shot REST generator with 429/503 cooldown retry to avoid multi-turn quota spikes."""
+    payload = json.dumps({"contents": [{"parts": [{"text": prompt[:20000]}]}]}).encode("utf-8")
     for model in models:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-        payload = json.dumps({"contents": [{"parts": [{"text": prompt[:16000]}]}]}).encode("utf-8")
-        req = urllib_request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
-        try:
-            with urllib_request.urlopen(req, timeout=60) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-            parts = data["candidates"][0]["content"]["parts"]
-            text = "\n".join(p.get("text", "") for p in parts).strip()
-            if text:
-                return model, text
-        except Exception as exc:
-            print(f"[warn] Direct REST fallback on `{model}` skipped: {exc}", file=sys.stderr)
+        for attempt in range(2):
+            req = urllib_request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+            try:
+                with urllib_request.urlopen(req, timeout=60) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                parts = data["candidates"][0]["content"]["parts"]
+                text = "\n".join(p.get("text", "") for p in parts).strip()
+                if text:
+                    return model, text
+                break
+            except urllib_error.HTTPError as exc:
+                print(f"[warn] Direct REST call on `{model}` returned HTTP {exc.code}: {exc.reason}", file=sys.stderr)
+                if attempt == 0 and exc.code == 429:
+                    time.sleep(62)
+                    continue
+                if attempt == 0 and exc.code >= 500:
+                    time.sleep(10)
+                    continue
+                break
+            except Exception as exc:
+                print(f"[warn] Direct REST call on `{model}` failed: {exc}", file=sys.stderr)
+                break
     return None
 
 
@@ -373,9 +414,6 @@ def run_task(
     if dry_run:
         return "dry-run", f"# {task_id} (Dry Run)\n\nCommand: `{' '.join(cmd[:2])} <prompt>`\n"
 
-    if shutil.which(cmd[0]) is None:
-        return "failed", f"# {task_id} (Failed)\n\nCLI binary `{cmd[0]}` not found in PATH.\n"
-
     workdir, branch = _prepare_worktree(task_id) if use_worktree else (INFRA_DIR, None)
     verify_ws = _resolve_verify_workspace(task.get("target"), workdir) if verify_fixes else None
     pre_scan = before_counts
@@ -387,56 +425,78 @@ def run_task(
             target_paths=str(task.get("target_paths", "")),
         )
 
-    sub_env = os.environ.copy()
-    sub_env.setdefault("GEMINI_CLI_TRUST_WORKSPACE", "true")
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     models = _gemini_model_candidates() if agent == "gemini" else [None]
-    proc: subprocess.CompletedProcess[str] | None = None
-    for idx, model_name in enumerate(models):
-        run_cmd = build_agent_command(agent, prompt, model_override=model_name)
-        for attempt in range(2):
-            proc = subprocess.run(
-                run_cmd,
-                cwd=str(workdir),
-                env=sub_env,
-                text=True,
-                capture_output=True,
-                timeout=timeout_sec,
-            )
-            combined = (proc.stderr or "") + (proc.stdout or "")
-            if proc.returncode == 0:
-                break
-            if (
-                "daily quota" in combined.lower()
-                or "free_tier_requests" in combined.lower()
-                or "no longer available" in combined.lower()
-                or "code: 404" in combined.lower()
-            ):
-                if idx + 1 < len(models):
-                    print(f"[warn] Model `{model_name}` unavailable/quota-exhausted; falling back to `{models[idx + 1]}`...", file=sys.stderr)
-                break
-            if attempt == 0 and ("429" in combined or "rate-limit" in combined.lower()):
-                print(f"[warn] Task `{task_id}` hit 429 TPM rate limit; retrying once after 62s...", file=sys.stderr)
-                time.sleep(62)
-                continue
-            break
-        if proc and proc.returncode == 0:
-            break
-    assert proc is not None
-    out_text = proc.stdout.strip()
-    err_text = proc.stderr.strip()
-    status = "done" if proc.returncode == 0 else "failed"
 
-    if status != "done" and agent == "gemini" and os.environ.get("GEMINI_API_KEY"):
-        print(f"[warn] Falling back to single-shot Gemini REST audit after CLI exit {proc.returncode}...", file=sys.stderr)
-        direct = _gemini_direct_generate(prompt, [m for m in models if m], os.environ["GEMINI_API_KEY"])
+    # For read-only / external audits (auto_pr=False), run 1-shot Gemini REST directly so
+    # multi-turn CLI loops never exhaust Free-Tier 15 RPM / 250k TPM quotas.
+    if agent == "gemini" and not auto_pr and api_key:
+        direct = _gemini_direct_generate(prompt, [m for m in models if m], api_key)
         if direct is not None:
-            fb_model, fb_text = direct
-            out_text = f"> Note: Generated via single-shot `{fb_model}` fallback after CLI rate-limit.\n\n{fb_text}"
+            fb_model, out_text = direct
             status = "done"
+            err_text = ""
+            cli_rc = 0
+        else:
+            out_text = ""
+            err_text = "All Gemini REST models failed or hit quota limits."
+            status = "failed"
+            cli_rc = 1
+    else:
+        if shutil.which(cmd[0]) is None:
+            return "failed", f"# {task_id} (Failed)\n\nCLI binary `{cmd[0]}` not found in PATH.\n"
+
+        sub_env = os.environ.copy()
+        sub_env.setdefault("GEMINI_CLI_TRUST_WORKSPACE", "true")
+        proc: subprocess.CompletedProcess[str] | None = None
+        for idx, model_name in enumerate(models):
+            run_cmd = build_agent_command(agent, prompt, model_override=model_name)
+            for attempt in range(2):
+                proc = subprocess.run(
+                    run_cmd,
+                    cwd=str(workdir),
+                    env=sub_env,
+                    text=True,
+                    capture_output=True,
+                    timeout=min(timeout_sec, 300),
+                )
+                combined = (proc.stderr or "") + (proc.stdout or "")
+                if proc.returncode == 0:
+                    break
+                if (
+                    "daily quota" in combined.lower()
+                    or "free_tier_requests" in combined.lower()
+                    or "no longer available" in combined.lower()
+                    or "code: 404" in combined.lower()
+                ):
+                    if idx + 1 < len(models):
+                        print(f"[warn] Model `{model_name}` unavailable/quota-exhausted; falling back to `{models[idx + 1]}`...", file=sys.stderr)
+                    break
+                if attempt == 0 and ("429" in combined or "rate-limit" in combined.lower()):
+                    print(f"[warn] Task `{task_id}` hit 429 TPM rate limit; retrying once after 62s...", file=sys.stderr)
+                    time.sleep(62)
+                    continue
+                break
+            if proc and proc.returncode == 0:
+                break
+        assert proc is not None
+        out_text = proc.stdout.strip()
+        err_text = proc.stderr.strip()
+        cli_rc = proc.returncode
+        status = "done" if cli_rc == 0 else "failed"
+
+        if status != "done" and agent == "gemini" and api_key:
+            print(f"[warn] Waiting 15s then falling back to single-shot Gemini REST after CLI exit {cli_rc}...", file=sys.stderr)
+            time.sleep(15)
+            direct = _gemini_direct_generate(prompt, [m for m in models if m], api_key)
+            if direct is not None:
+                fb_model, fb_text = direct
+                out_text = f"> Note: Generated via single-shot `{fb_model}` fallback after CLI error.\n\n{fb_text}"
+                status = "done"
 
     if status != "done":
         err_preview = (err_text or out_text)[-1000:]
-        print(f"[ERROR] Task `{task_id}` agent exited {proc.returncode}: {err_preview}", file=sys.stderr)
+        print(f"[ERROR] Task `{task_id}` agent exited {cli_rc}: {err_preview}", file=sys.stderr)
 
     verification_md = ""
     if status == "done" and verify_ws and pre_scan is not None:
@@ -468,7 +528,7 @@ def run_task(
         f"- **Agent:** `{agent}`\n"
         f"- **Target:** `{task.get('target', 'none')}`\n"
         f"- **Workdir:** `{workdir}`\n"
-        f"- **Status:** `{status}` (exit={proc.returncode})\n"
+        f"- **Status:** `{status}` (exit={cli_rc})\n"
         f"- **Timestamp:** `{datetime.now(timezone.utc).isoformat()}`\n"
         + (f"- **Draft PR:** {pr_url}\n" if pr_url else "")
         + (f"\n{verification_md}\n" if verification_md else "")
@@ -476,6 +536,8 @@ def run_task(
     )
     if err_text and status != "done":
         body += f"\n## Stderr\n\n```\n{err_text}\n```\n"
+    if status == "done":
+        print(f"[DONE] `{task_id}` completed. {verification_md.strip()}")
     return status, body
 
 
