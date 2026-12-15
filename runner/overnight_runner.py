@@ -116,7 +116,7 @@ def notify_phone(title: str, message: str, priority: str = "default") -> None:
 def _gemini_model_candidates() -> list[str]:
     """Return primary model followed by distinct fallback models for daily quota resilience."""
     primary = os.environ.get("GEMINI_MODEL", "gemini-4-hydrogen").strip() or "gemini-4-hydrogen"
-    raw_fallbacks = os.environ.get("GEMINI_FALLBACK_MODELS", "gemini-2.5-flash,gemini-2.5-flash-lite")
+    raw_fallbacks = os.environ.get("GEMINI_FALLBACK_MODELS", "gemini-3.8-flash,gemini-3.5-flash-lite")
     models = [primary] + [m.strip() for m in raw_fallbacks.split(",") if m.strip()]
     seen: list[str] = []
     for m in models:
@@ -378,9 +378,14 @@ def run_task(
             combined = (proc.stderr or "") + (proc.stdout or "")
             if proc.returncode == 0:
                 break
-            if "daily quota" in combined.lower() or "free_tier_requests" in combined.lower():
+            if (
+                "daily quota" in combined.lower()
+                or "free_tier_requests" in combined.lower()
+                or "no longer available" in combined.lower()
+                or "code: 404" in combined.lower()
+            ):
                 if idx + 1 < len(models):
-                    print(f"[warn] Model `{model_name}` hit daily quota; falling back to `{models[idx + 1]}`...", file=sys.stderr)
+                    print(f"[warn] Model `{model_name}` unavailable/quota-exhausted; falling back to `{models[idx + 1]}`...", file=sys.stderr)
                 break
             if attempt == 0 and ("429" in combined or "rate-limit" in combined.lower()):
                 print(f"[warn] Task `{task_id}` hit 429 TPM rate limit; retrying once after 62s...", file=sys.stderr)
