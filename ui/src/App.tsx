@@ -478,17 +478,19 @@ export default function App() {
                 <input type="checkbox" checked={dryRun} onChange={(e) => setDryRun(e.target.checked)} />
                 Dry run only (skip Gemini)
               </label>
-              <button type="submit" className="btn btn-primary" disabled={busy}>
+              <button type="submit" className="btn btn-primary">
                 <Play size={15} /> Run Security Audit
               </button>
             </div>
           </form>
 
           <div className="card">
-            <h3>Latest Audit Runs (`cyber-audit.yml`)</h3>
+            <h3>
+              Latest Audit Runs (<code>cyber-audit.yml</code>)
+            </h3>
             <p className="card-desc">
-              Click any run below to inspect live step timings, `cyber-toolbox` container build status, and downloadable
-              report artifacts.
+              Click any run below to inspect live step timings, <code>cyber-toolbox</code> container build status, and
+              downloadable report artifacts.
             </p>
             {auditRuns.slice(0, 5).map((run) => (
               <RunItem key={run.id} run={run} owner={owner} repo={repo} client={client} />
@@ -501,7 +503,9 @@ export default function App() {
       {tab === "fleet" && (
         <div className="grid-2">
           <div className="card">
-            <h2>Nightly Target Fleet (`SECBOX_TARGET_REPOS`)</h2>
+            <h2>
+              Nightly Target Fleet (<code>SECBOX_TARGET_REPOS</code>)
+            </h2>
             <p className="card-desc">
               Repositories listed here run automatically in parallel on your scheduled sweep. Add <code>owner/repo</code>{" "}
               or <code>owner/repo@branch</code>.
@@ -551,7 +555,9 @@ export default function App() {
 
             <hr style={{ border: "none", borderTop: "1px solid var(--border)", margin: "18px 0" }} />
 
-            <h3>Nightly Cron Schedule (`cyber-audit.yml`)</h3>
+            <h3>
+              Nightly Cron Schedule (<code>cyber-audit.yml</code>)
+            </h3>
             <p className="card-desc">
               Updates the <code>cron:</code> trigger on GitHub (requires PAT with <code>Workflows: Read &amp; write</code>).
             </p>
@@ -582,7 +588,9 @@ export default function App() {
           </div>
 
           <div className="card">
-            <h2>Queued Overnight Tasks (`secbox-task` Issues)</h2>
+            <h2>
+              Queued Overnight Tasks (<code>secbox-task</code> Issues)
+            </h2>
             <p className="card-desc">
               Queue focused audits to run on the next scheduled sweep and close automatically when finished.
             </p>
@@ -597,7 +605,9 @@ export default function App() {
                 />
               </div>
               <div className="field">
-                <label>Directives (`role:`, `target_repo:`, `target_ref:`)</label>
+                <label>
+                  Directives (<code>role:</code>, <code>target_repo:</code>, <code>target_ref:</code>)
+                </label>
                 <textarea
                   className="textarea"
                   rows={3}
@@ -664,7 +674,9 @@ export default function App() {
           </div>
 
           <div className="card">
-            <h2>Detection-as-Code Rules (`rules/`)</h2>
+            <h2>
+              Detection-as-Code Rules (<code>rules/</code>)
+            </h2>
             <p className="card-desc">Click any rule file to inspect shared policies enforced across scans and CI drills.</p>
             <div className="chip-list">
               {ruleFiles.map((f) => (
@@ -695,7 +707,9 @@ export default function App() {
 
           <div className="card">
             <h2>GitHub Security SARIF Alerts</h2>
-            <p className="card-desc">Code Scanning alerts uploaded from `latest.sarif`.</p>
+            <p className="card-desc">
+              Code Scanning alerts uploaded from <code>latest.sarif</code>.
+            </p>
             {alerts.map((al) => (
               <div key={al.number} className="list-item">
                 <div className="row" style={{ justifyContent: "space-between" }}>
