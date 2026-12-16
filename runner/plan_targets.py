@@ -36,6 +36,17 @@ def _slug(value: str) -> str:
     return cleaned[:48] or "target"
 
 
+def normalize_repo_slug(raw: str) -> str:
+    """Accept owner/repo or https://github.com/owner/repo(.git) URLs cleanly."""
+    val = raw.strip()
+    if not val:
+        return ""
+    m = re.search(r"(?:https?://)?github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)", val)
+    if m:
+        val = m.group(1)
+    return val.removesuffix(".git").rstrip("/.,;:)")
+
+
 def _parse_var_repos(raw: str) -> list[dict[str, str]]:
     """Parse SECBOX_TARGET_REPOS (comma/newline list of owner/repo or owner/repo@ref)."""
     items: list[dict[str, str]] = []
@@ -97,11 +108,11 @@ def build_matrix(
         ]
 
     if input_repo.strip() or input_prompt.strip():
-        repo_val = input_repo.strip()
+        repo_val = normalize_repo_slug(input_repo)
         if not repo_val and input_prompt:
             m = re.search(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)", input_prompt)
             if m:
-                repo_val = m.group(1).removesuffix(".git").rstrip(".,;:)")
+                repo_val = normalize_repo_slug(m.group(1))
         repo_val = repo_val or self_repo
         return [
             {
@@ -110,7 +121,7 @@ def build_matrix(
                 "target_repo": repo_val,
                 "target_ref": input_ref.strip(),
                 "target_paths": input_paths.strip() or ("." if repo_val.lower() != self_repo.lower() else DEFAULT_SELF_PATHS),
-                "role": input_role.strip() or "container-sec",
+                "role": input_role.strip() or "auto",
                 "task_prompt": input_prompt.strip(),
                 "issue_number": "",
             }

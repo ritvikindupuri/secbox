@@ -115,6 +115,53 @@ def _count_semgrep(raw: str) -> int:
     return len(data.get("results", []) or [])
 
 
+def _count_gitleaks(raw: str) -> int:
+    data = _extract_json(raw)
+    if isinstance(data, list):
+        return len(data)
+    return 0
+
+
+def detect_repo_profile(workspace: Path) -> dict[str, Any]:
+    """Inspect files in workspace to infer tech stacks and default DevSecOps audit role."""
+    stacks: set[str] = set()
+    skip_dirs = {".git", "node_modules", ".venv", "__pycache__", "worktrees", "reports"}
+    if workspace.resolve() == INFRA_DIR.resolve():
+        skip_dirs.add("labs")
+
+    for path in workspace.rglob("*"):
+        if any(part in skip_dirs for part in path.parts) or not path.is_file():
+            continue
+        name_l = path.name.lower()
+        rel_l = str(path.relative_to(workspace)).replace("\\", "/").lower()
+        if path.suffix == ".tf" or "iam" in name_l or "terraform" in rel_l:
+            stacks.add("cloud")
+        if name_l.startswith("dockerfile") or "docker-compose" in name_l or "k8s" in rel_l or "helm" in rel_l:
+            stacks.add("container")
+        if "mcp" in name_l or "agent" in name_l or "llm" in name_l or path.suffix == ".py":
+            if path.suffix == ".py":
+                try:
+                    head = path.read_text(encoding="utf-8", errors="ignore")[:1500].lower()
+                    if any(tok in head for tok in ("mcp", "openai", "anthropic", "genai", "gemini", "langchain", "subprocess")):
+                        stacks.add("ai")
+                except OSError:
+                    pass
+        if ".github/workflows/" in rel_l:
+            stacks.add("ci")
+
+    if len(stacks) > 1 or not stacks:
+        default_role = "red-team"
+    elif "ai" in stacks:
+        default_role = "ai-sec"
+    elif "cloud" in stacks:
+        default_role = "cloud-sec"
+    elif "container" in stacks:
+        default_role = "container-sec"
+    else:
+        default_role = "red-team"
+    return {"stacks": sorted(stacks), "recommended_role": default_role}
+
+
 def _build_top_findings_digest(parsed: dict[str, Any], limit_per_tool: int = 12) -> str:
     """Summarize top deduplicated findings cleanly so LLMs stay within token limits."""
     lines = ["# Deterministic Top Findings Digest", ""]
@@ -173,6 +220,15 @@ def _build_top_findings_digest(parsed: dict[str, Any], limit_per_tool: int = 12)
             sg_rows.append(f"`{r.get('check_id')}` `{r.get('path')}` L{ln}")
     add_section("Semgrep", sg_rows)
 
+    # Gitleaks (Git Commit History Secrets, redacted)
+    gl_rows: list[str] = []
+    gdata = parsed.get("gitleaks")
+    if isinstance(gdata, list):
+        for r in gdata:
+            commit_short = str(r.get("Commit", ""))[:8] or "working-tree"
+            gl_rows.append(f"`{r.get('RuleID')}` `{r.get('File')}` L{r.get('StartLine', '?')} (commit `{commit_short}`)")
+    add_section("Gitleaks (Commit History)", gl_rows)
+
     return "\n".join(lines)[:8000]
 
 
@@ -200,6 +256,14 @@ def run_suite(
         ("trivy_secrets", f"trivy fs --scanners secret --format json {container_paths[0]}" if len(container_paths) == 1 else "trivy fs --scanners secret --format json /workspace", _count_trivy),
         ("bandit", f"bandit -r {joined_paths} -f json -q || true", _count_bandit),
         ("semgrep", f"semgrep --config {semgrep_cfg} --json --quiet {joined_paths} || true", _count_semgrep),
+        (
+            "gitleaks",
+            "git config --global --add safe.directory /workspace >/dev/null 2>&1 || true; "
+            "(gitleaks git --no-banner --redact --report-format json --report-path /tmp/gl.json --exit-code 0 /workspace >/dev/null 2>&1 "
+            "|| gitleaks detect --source /workspace --no-banner --redact --report-format json --report-path /tmp/gl.json --exit-code 0 >/dev/null 2>&1 || true); "
+            "[ -f /tmp/gl.json ] && cat /tmp/gl.json || echo '[]'",
+            _count_gitleaks,
+        ),
     ]
 
     counts: dict[str, int] = {}

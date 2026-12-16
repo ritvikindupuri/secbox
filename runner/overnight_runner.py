@@ -265,12 +265,15 @@ def build_prompt(task: dict[str, Any]) -> str:
     digest_block = ""
     counts_file = REPORTS_DIR / "baseline-counts.json"
     top_file = REPORTS_DIR / "baseline-top-findings.md"
+    commits_file = REPORTS_DIR / "recent-commits.txt"
     if counts_file.exists():
         digest_block += f"\nBaseline Counts:\n```json\n{counts_file.read_text(encoding='utf-8')[:1500]}\n```\n"
     top_text = ""
     if top_file.exists():
         top_text = top_file.read_text(encoding="utf-8")[:4500]
         digest_block += f"\nTop Findings Digest:\n{top_text}\n"
+    if commits_file.exists():
+        digest_block += f"\nRecent Commit History:\n{commits_file.read_text(encoding='utf-8')[:2200]}\n"
     if target and Path(str(target)).exists():
         digest_block += _collect_flagged_excerpts(Path(str(target)), top_text)
 

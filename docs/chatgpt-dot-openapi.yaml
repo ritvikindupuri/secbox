@@ -48,13 +48,17 @@ paths:
                       default: "false"
                     role:
                       type: string
-                      description: Specialist persona (cloud-sec, container-sec, ai-sec, red-team, blue-team, purple-team)
+                      description: Specialist persona (auto, red-team, cloud-sec, container-sec, ai-sec, blue-team, purple-team)
+                      default: auto
+                    repo:
+                      type: string
+                      description: Target GitHub repository (owner/repo or https://github.com/owner/repo URL)
                     target_repo:
                       type: string
-                      description: Target GitHub repository in owner/repo format (for example, ritvikindupuri/AssumeBound)
+                      description: Legacy alias for repo (owner/repo)
                     target_ref:
                       type: string
-                      description: Optional branch, tag, or exact commit SHA to pin for target_repo
+                      description: Optional branch, tag, or exact commit SHA to pin for repo
                     target_paths:
                       type: string
                       description: Optional comma-separated paths inside target_repo to scan (defaults to entire repository)

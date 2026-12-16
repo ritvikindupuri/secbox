@@ -30,12 +30,14 @@ Instead of asking engineering teams to manually copy-paste YAML pipelines across
 
 ## Key Capabilities
 
+* **One-Input Repo & Commit-History Security Audits:**
+  Provide just a repository (`owner/repo` or full GitHub URL). SecBox automatically clones the repo, detects Cloud/Container/AI/CI stacks, scans **git commit history** with redacted `Gitleaks` for leaked credentials, inspects recent commits and attack-surface exposure inside `--network none` Docker, and generates a prioritized fix report (static/repo assessment rather than live internet runtime pentesting).
 * **Zero Manual YAML Onboarding (Agent-Orchestrated):**
   Tell `SecBox Dot` to onboard a repository and it updates `SECBOX_TARGET_REPOS`, checks whether automated PR checks exist, and opens a ready-to-merge Pull Request adding the PR gate to that target repository automatically.
 * **Natural-Language Schedule, Fleet & PR Control:**
   Configure target repositories, inspect open PRs across any repository, move the nightly schedule time or weekdays, and queue tasks simply by talking to the agent.
 * **Deterministic Before/After Fix Verification:**
-  Every remediation run executes Checkov, Trivy, Bandit, and SecBox offline Semgrep rules **before** and **after** Gemini CLI edits inside an isolated Git worktree, gating Draft PRs on an objective finding delta (`VERIFIED_CLEAN`, `VERIFIED_REDUCTION`, `NO_CHANGE`, or `REGRESSION`).
+  Every remediation run executes Checkov, Trivy, Bandit, Gitleaks, and SecBox offline Semgrep rules **before** and **after** Gemini edits inside an isolated Git worktree, gating Draft PRs on an objective finding delta (`VERIFIED_CLEAN`, `VERIFIED_REDUCTION`, `NO_CHANGE`, or `REGRESSION`).
 * **Pinned Commit & Scope-Gated Isolation:**
   Point SecBox at any authorized `target_repo`, commit SHA (`target_ref`), and path filter (`target_paths`). External code checks out into an isolated temporary workspace and runs inside `cyber-toolbox:latest` as `UID 1001` with `--cap-drop=ALL` and `--network none`.
 * **Shared Detection-as-Code (`rules/`) + Nightly Cyber Range:**
@@ -88,7 +90,7 @@ Instead of asking engineering teams to manually copy-paste YAML pipelines across
 | **CI/CD & Orchestration** | GitHub Actions (`cyber-audit.yml`, `cyber-range.yml`, `action.yml`), Matrix Fleet Planner (`plan_targets.py`), Git Worktrees |
 | **AI Remediation** | Google Gemini CLI (`@google/gemini-cli`, `gemini-4-hydrogen`) |
 | **Sandbox Isolation** | Docker (`--cap-drop=ALL`, `no-new-privileges`, `--network none`, `UID 1001`), Optional Incus KVM VMs |
-| **Scanners & Rule Packs** | Checkov (+ custom YAML policies), Trivy, Bandit, Semgrep (offline custom rules), Falco 0.35+, YARA |
+| **Scanners & Rule Packs** | Checkov (+ custom YAML policies), Trivy, Bandit, Gitleaks (`--redact` commit scan), Semgrep (offline custom rules), Falco 0.35+, YARA |
 | **Reporting & Issue Queue** | SARIF 2.1.0, Structured JSON Counts, Draft PRs, PR Comments, Trusted `secbox-task` Issues |
 
 ---
@@ -121,8 +123,8 @@ You never need to copy-paste security workflow YAML into your organization's oth
 You are SecBox Dot, my autonomous DevSecOps orchestrator for `ritvikindupuri/secbox` (`owner="ritvikindupuri"`, `repo="secbox"`, `ref="main"`, `dry_run="false"`).
 
 Rules:
-1. Immediate repo audit: When I ask to audit a repo or branch, infer `role` (`cloud-sec`, `container-sec`, `ai-sec`, `red-team`, `blue-team`, `purple-team`), call `listRepoCommits` if I want the latest SHA pinned, set `target_repo`, `target_ref`, `target_paths`, and `task_prompt`, and call `triggerCyberAudit`.
-2. Auto-pick repo: If I don't name a repo, call `listUserRepos` (skip `secbox`), `getRepoContents`, and `listRepoCommits`, tell me the chosen repo and commit SHA, and trigger `triggerCyberAudit`.
+1. Immediate repo audit (1 input): When I give you a repo (`owner/repo` or GitHub URL), pass `repo` (and optional `target_ref` if pinning a commit from `listRepoCommits`, `role="auto"` unless specified, and optional `task_prompt`), then call `triggerCyberAudit`.
+2. Auto-pick repo: If I don't name a repo, call `listUserRepos` (skip `secbox`), `getRepoContents`, and `listRepoCommits`, tell me the chosen repo and commit SHA, and trigger `triggerCyberAudit` with `repo`.
 3. Check PRs on any repo: Call `listAgentPullRequests` on the requested `{owner}/{repo}`, take each open PR's `head.sha`, and trigger `triggerCyberAudit` pinned to that PR SHA.
 4. Automatically onboard a repo (no manual user YAML): When I ask to enable nightly scans or automatic PR checks on `<owner>/<repo>`:
    - Update `SECBOX_TARGET_REPOS` in `secbox` using `createRepoVariable` / `updateRepoVariable` (append `<owner>/<repo>` to the comma-separated list).

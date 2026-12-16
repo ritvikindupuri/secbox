@@ -16,33 +16,38 @@ on:
     - cron: "30 1 * * *"
   workflow_dispatch:
     inputs:
-      target_repo:
-        description: "Target repository (owner/repo, e.g. ritvikindupuri/AssumeBound). Leave blank for default/fleet."
+      repo:
+        description: "Repository to test (owner/repo or https://github.com/owner/repo URL). Leave blank for nightly fleet."
         required: false
         default: ""
         type: string
       target_ref:
-        description: "Optional branch, tag, or exact commit SHA to pin for target_repo"
+        description: "Optional branch, tag, or commit SHA (defaults to repo default branch)"
         required: false
         default: ""
         type: string
       target_paths:
-        description: "Optional comma-separated paths inside target_repo to scan (default: entire target repo)"
+        description: "Optional comma-separated paths inside repo (defaults to full repo)"
         required: false
         default: ""
+        type: string
+      role:
+        description: "Optional specialist role (auto, red-team, cloud-sec, container-sec, ai-sec, blue-team, purple-team)"
+        required: false
+        default: "auto"
         type: string
       dry_run:
         description: "Validate scope and pipeline without invoking LLM agents"
         required: false
         default: false
         type: boolean
-      role:
-        description: "Optional specialist role override (cloud-sec, container-sec, ai-sec, red-team, blue-team, purple-team)"
+      task_prompt:
+        description: "Optional custom prompt (leave blank for full commit + attack-surface audit)"
         required: false
         default: ""
         type: string
-      task_prompt:
-        description: "Optional ad-hoc task prompt dispatched via workflow_dispatch or SecBox Dot"
+      target_repo:
+        description: "Optional alias for repo (owner/repo)"
         required: false
         default: ""
         type: string
@@ -70,7 +75,7 @@ jobs:
       - name: Plan target matrix (PR gate, pinned dispatch, or nightly company fleet)
         id: plan
         env:
-          INPUT_TARGET_REPO: ${{ inputs.target_repo }}
+          INPUT_TARGET_REPO: ${{ inputs.repo || inputs.target_repo }}
           INPUT_TARGET_REF: ${{ inputs.target_ref }}
           INPUT_TARGET_PATHS: ${{ inputs.target_paths }}
           INPUT_ROLE: ${{ inputs.role }}
@@ -135,15 +140,18 @@ jobs:
           SELF_REPO: ${{ github.repository }}
         run: |
           python3 - <<'PY'
-          import os, shutil, subprocess, yaml
+          import os, shutil, subprocess, sys, yaml
           from pathlib import Path
 
           ws = Path(os.environ["GITHUB_WORKSPACE"])
+          sys.path.insert(0, str(ws / "runner"))
+          from static_scan import detect_repo_profile
+
           temp_dir = Path(os.environ["RUNNER_TEMP"])
           target_repo = os.environ.get("TARGET_REPO_IN", "").strip()
           target_ref = os.environ.get("TARGET_REF_IN", "").strip()
           target_paths = os.environ.get("TARGET_PATHS_IN", "").strip()
-          role = os.environ.get("ROLE_IN", "").strip() or "container-sec"
+          requested_role = os.environ.get("ROLE_IN", "").strip()
           prompt = os.environ.get("PROMPT_IN", "").strip()
           mode = os.environ.get("MODE_IN", "").strip()
           issue_num = os.environ.get("ISSUE_NUM_IN", "").strip()
@@ -171,6 +179,26 @@ jobs:
           commit_sha = subprocess.check_output(
               ["git", "-C", str(scan_ws), "rev-parse", "HEAD"], text=True
           ).strip()
+          profile = detect_repo_profile(scan_ws)
+          role = requested_role if (requested_role and requested_role.lower() != "auto") else profile["recommended_role"]
+
+          reports_dir = ws / "reports"
+          reports_dir.mkdir(parents=True, exist_ok=True)
+          recent_log = subprocess.check_output(
+              ["git", "-C", str(scan_ws), "log", "-n", "10", "--pretty=format:%h %ad %an: %s", "--date=short"],
+              text=True,
+          ).strip()
+          diff_stat = subprocess.check_output(
+              ["git", "-C", str(scan_ws), "log", "-n", "5", "--stat", "--oneline"],
+              text=True,
+          ).strip()[:3000]
+          (reports_dir / "recent-commits.txt").write_text(
+              f"Detected Stacks: {', '.join(profile['stacks']) or 'general'}\n"
+              f"Assigned Specialist Role: {role}\n\n"
+              f"## Last 10 Commits\n{recent_log}\n\n"
+              f"## Recent Commit File Activity (Top 5)\n{diff_stat}\n",
+              encoding="utf-8",
+          )
 
           scope_path = ws / "agents" / "scope.yaml"
           if not scope_path.exists():
@@ -185,8 +213,10 @@ jobs:
           backlog_path = ws / "tasks" / "backlog.yaml"
           if prompt or is_external:
               effective_prompt = prompt or (
-                  f"Perform a {role} audit of {effective_repo} at pinned commit {commit_sha} "
-                  f"(paths: {effective_paths}) using reports/baseline-counts.json and in-sandbox checks."
+                  f"Perform a DevSecOps attack-surface and commit-history security review ({role} lens; "
+                  f"detected stacks: {', '.join(profile['stacks']) or 'general'}) on {effective_repo} at pinned commit {commit_sha}. "
+                  "Inspect recent commits, leaked secret history (gitleaks), exposed IAM/containers/CI permissions, and code weaknesses, "
+                  "citing exact files, lines, and commit SHAs."
               )
               task_entry = {
                   "id": f"audit-{os.environ.get('GITHUB_RUN_NUMBER', '0')}-{role}",
