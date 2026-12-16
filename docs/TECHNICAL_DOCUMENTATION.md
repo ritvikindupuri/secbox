@@ -55,25 +55,18 @@ All rules in `rules/` are **shared across both pipelines**: tested against simul
 
 ---
 
-## 4. Agent-First PR Onboarding & Workflows
-
-Instead of requiring manual YAML edits across repositories, **`SecBox Dot`** (via `docs/chatgpt-dot-openapi.yaml`) orchestrates onboarding and workflows directly via the GitHub REST API:
-
-- **Variable-Driven Fleet Updates:** `createRepoVariable` / `updateRepoVariable` updates `SECBOX_TARGET_REPOS` in plain-text JSON.
-- **Automated PR Gate Onboarding (`action.yml`):** When asked to enable pre-merge PR checks on an external repo, `Dot` creates branch `secbox/enable-pr-gate` (`getBranchRef` → `createBranchRef`), writes `.github/workflows/secbox.yml` referencing `uses: ritvikindupuri/secbox@main` (`updateRepoFile`), and opens a Pull Request (`createPullRequest`). Teams only click Merge.
-- **Direct PR Auditing & Schedule Tuning:** `listAgentPullRequests` inspects open PR head SHAs across any repo for immediate pinned scanning, and `updateRepoFile` edits `agents/targets.yaml` or `.github/workflows/cyber-audit.yml` schedules.
-- **Composite Engine (`action.yml`):** Emits `total_findings`, `counts_json`, and `sarif_file`, posting a summary table to `$GITHUB_STEP_SUMMARY`.
-
-### Repository Workflows
+## 4. Workflows, Composite Action (`action.yml`), & Optional `SecBox Dot`
 
 1. **Pinned Target Audit, Fleet Sweep & PR Gate (`.github/workflows/cyber-audit.yml`):**
-   - Triggers on `pull_request`, nightly `schedule` (`30 1 * * *` / `01:30 UTC`), and `workflow_dispatch` (`target_repo`, `target_ref`, `target_paths`, `role`, `task_prompt`, `dry_run`).
+   - Triggers on `workflow_dispatch` (1-input `repo` accepting `owner/repo` or URL, optional `target_ref`, `target_paths`, `role=auto`, `dry_run`, `task_prompt`), nightly `schedule` (`30 1 * * *` / `01:30 UTC`), and `pull_request`.
    - Runs `runner/plan_targets.py` in a `plan` job to build the execution matrix across `SECBOX_TARGET_REPOS` / `agents/targets.yaml`, trusted open `secbox-task` GitHub Issues, or fallback self-audit paths (never `labs/vulnerable-stack/`).
-   - Checks out external `target_repo` cleanly at `target_ref` into `${{ runner.temp }}/target-workspace`, records `rev-parse HEAD` commit SHA in `reports/baseline-summary.txt`, mounts only that target workspace into `--network none` `cyber-toolbox`, runs `runner/static_scan.py`, then invokes `runner/overnight_runner.py --agent gemini --worktree --verify-fixes`.
+   - Checks out external `repo` cleanly into `${{ runner.temp }}/target-workspace` with git history, detects tech stacks (`detect_repo_profile()`), writes `reports/recent-commits.txt`, runs `runner/static_scan.py` (Checkov, Trivy, Bandit, offline Semgrep, redacted Gitleaks commit scan) inside `--network none` `cyber-toolbox`, then invokes `runner/overnight_runner.py`.
    - Submits per-job `reports/latest.sarif` (`category: secbox-<job_id>`) and uploads `cyber-audit-reports-<job_id>` artifacts.
 2. **6-Agent Cyber Range Regression (`.github/workflows/cyber-range.yml`):**
    - Triggers on `pull_request` modifying `rules/**` or `labs/**`, nightly `schedule` (`0 2 * * *`), and `workflow_dispatch` (`domain`, `mode`).
-   - Runs `runner/cyber_range.py` against `labs/vulnerable-stack/` to validate shared rules (`SECBOX_CKV_*`, `secbox.ai.*`, `SecBox_Hardcoded_AI_Or_Cloud_Secret`) and offline container capability drops (`id && capsh --print`), publishing `reports/cyber-range/scorecard.md` and `scorecard.json`.
+   - Runs `runner/cyber_range.py` against `labs/vulnerable-stack/` to validate shared rules (`SECBOX_CKV_*`, `secbox.ai.*`, `SecBox_Hardcoded_AI_Or_Cloud_Secret`) and offline kernel capability drops (`CapEff: 0000000000000000`, `uid=1001`), publishing `reports/cyber-range/scorecard.md` and `scorecard.json`.
+3. **Reusable Composite Action (`action.yml`) & Optional `SecBox Dot`:**
+   - `action.yml` packages the offline sandbox scanner (`total_findings`, `counts_json`, `sarif_file`) for PR gates; optional `SecBox Dot` (`docs/chatgpt-dot-openapi.yaml`) can automatically open PRs installing `.github/workflows/secbox.yml` or adjust `SECBOX_TARGET_REPOS` / cron schedules via GitHub REST API.
 
 ---
 

@@ -5,14 +5,14 @@
 <h1 align="center">SecBox</h1>
 
 <p align="center">
-  <strong>Natural-Language Enterprise DevSecOps: Agent-Orchestrated PR Onboarding, Isolated Sandbox Scanning &amp; Verified Fixes</strong>
+  <strong>DevSecOps Repository &amp; Commit Security Runner: 1-Input Repo Audits, Redacted Gitleaks Commit Scanning &amp; Verified Fixes</strong>
 </p>
 
 <p align="center">
   <a href="docs/TECHNICAL_DOCUMENTATION.md">Technical Documentation</a> &bull;
-  <a href="docs/chatgpt-dot-openapi.yaml">Agent OpenAPI Schema</a> &bull;
   <a href="rules/semgrep/secbox-ai-mcp.yaml">Detection Rules</a> &bull;
   <a href="agents/AGENTS.md">Agent Personas</a> &bull;
+  <a href="docs/chatgpt-dot-openapi.yaml">Optional Agent API Schema</a> &bull;
   <a href="LICENSE">MIT License</a>
 </p>
 
@@ -20,65 +20,65 @@
 
 ## Overview
 
-**SecBox** is an open-source Cloud, Container, and AI/MCP DevSecOps platform built around **natural-language orchestration**.
+**SecBox** is an open-source DevSecOps security testing and remediation platform built for Cloud infrastructure, Containers/Kubernetes, CI workflows, and AI/MCP repositories.
 
-Instead of asking engineering teams to manually copy-paste YAML pipelines across repositories or triage raw scanner dumps, you simply talk to **`SecBox Dot`** in plain English. The agent automatically checks open PRs across your repositories, pins exact commit SHAs, installs automated PR security gates via Pull Request when missing, edits target lists and nightly schedules directly via the GitHub API, runs deterministic tools inside `--network none` Docker sandboxes, verifies AI-generated patches **Before vs. After**, and delivers SARIF 2.1.0 alerts and verified reports.
+Give SecBox a single GitHub repository (`owner/repo` or full URL). It clones the repository into an isolated workspace, inspects recent commits, detects which tech stacks are present, runs deterministic offline scanners including **redacted `Gitleaks` git commit-history scanning** inside an air-gapped Docker container, summarizes top findings and code excerpts with Gemini, verifies any file patches **Before vs. After**, and delivers SARIF 2.1.0 alerts and Markdown reports.
 
-> For sandbox flags, OpenAPI endpoint details, Before/After verdicts, and custom rule syntax, read the [Technical Documentation](docs/TECHNICAL_DOCUMENTATION.md).
+> Scope note: SecBox performs static repository, commit-history, IaC, container, and code/attack-surface testing inside `--network none` sandboxes, rather than active runtime pentesting against live external web endpoints. For isolation mechanics and schemas, see the [Technical Documentation](docs/TECHNICAL_DOCUMENTATION.md).
 
 ---
 
 ## Key Capabilities
 
-* **One-Input Repo & Commit-History Security Audits:**
-  Provide just a repository (`owner/repo` or full GitHub URL). SecBox automatically clones the repo, detects Cloud/Container/AI/CI stacks, scans **git commit history** with redacted `Gitleaks` for leaked credentials, inspects recent commits and attack-surface exposure inside `--network none` Docker, and generates a prioritized fix report (static/repo assessment rather than live internet runtime pentesting).
-* **Zero Manual YAML Onboarding (Agent-Orchestrated):**
-  Tell `SecBox Dot` to onboard a repository and it updates `SECBOX_TARGET_REPOS`, checks whether automated PR checks exist, and opens a ready-to-merge Pull Request adding the PR gate to that target repository automatically.
-* **Natural-Language Schedule, Fleet & PR Control:**
-  Configure target repositories, inspect open PRs across any repository, move the nightly schedule time or weekdays, and queue tasks simply by talking to the agent.
-* **Deterministic Before/After Fix Verification:**
-  Every remediation run executes Checkov, Trivy, Bandit, Gitleaks, and SecBox offline Semgrep rules **before** and **after** Gemini edits inside an isolated Git worktree, gating Draft PRs on an objective finding delta (`VERIFIED_CLEAN`, `VERIFIED_REDUCTION`, `NO_CHANGE`, or `REGRESSION`).
-* **Pinned Commit & Scope-Gated Isolation:**
-  Point SecBox at any authorized `target_repo`, commit SHA (`target_ref`), and path filter (`target_paths`). External code checks out into an isolated temporary workspace and runs inside `cyber-toolbox:latest` as `UID 1001` with `--cap-drop=ALL` and `--network none`.
-* **Shared Detection-as-Code (`rules/`) + Nightly Cyber Range:**
-  Maintains custom Checkov IAM/Kubernetes checks, offline Semgrep rules for AI/MCP servers, CNCF Falco 0.35+ runtime rules, and YARA signatures that are regression-tested every night by the isolated Cyber Range (`02:00 UTC`) and enforced on every real scan.
+* **One-Input Repo & Commit-History Auditing:**
+  Paste a single `owner/repo` or `https://github.com/...` URL in GitHub Actions. SecBox clones the repository, detects Cloud, Container, AI/MCP, and CI stacks (`role=auto`), extracts the last 10 commits + recent file diffs, scans full commit history with `Gitleaks --redact` for leaked credentials, and outputs a unified security report.
+* **Air-Gapped Sandbox Execution:**
+  Every deterministic scanner (`Checkov`, `Trivy`, `Bandit`, `Gitleaks`, and offline `Semgrep`) runs inside `cyber-toolbox:latest` as unprivileged `analyst` (`UID 1001`) with `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, `--network none`, and zero Docker socket access.
+* **Quota-Resilient Gemini Integration & Before/After Verification:**
+  For external read-only repository audits, SecBox passes compact baseline counts, redacted top findings, recent commits, and flagged file excerpts into a fast single-shot Gemini audit with automatic model fallback (`gemini-4-hydrogen` → `gemini-3.8-flash` → `gemini-3.5-flash-lite`) and rate-limit retries. When patching files inside `secbox` worktrees, it re-runs the full offline suite **after** edits and blocks Draft PRs on `REGRESSION`.
+* **Nightly Fleet Sweeps & Issue Queue (`01:30 UTC`):**
+  Configure `SECBOX_TARGET_REPOS` or `agents/targets.yaml` once to automatically audit a list of company repositories every night in parallel, plus drain trusted open `secbox-task` GitHub Issues.
+* **Shared Detection-as-Code (`rules/`) + Nightly Cyber Range (`02:00 UTC`):**
+  Custom Checkov, Semgrep, Falco 0.35+, and YARA rules live in `rules/` and are tested every night against isolated practice targets (`labs/vulnerable-stack/`), proving rules and sandbox capability drops (`CapEff: 0`) pass without polluting real repository reports.
 
 ---
 
 ## System Architecture
 
 <p align="center">
-  <img src="docs/assets/architecture.png" alt="SecBox Natural-Language DevSecOps Architecture" width="100%" />
+  <img src="docs/assets/architecture.png" alt="SecBox DevSecOps Repo & Commit Security Architecture" width="100%" />
 </p>
 
 ### Step-by-Step Architecture Flow
 
 #### Main Audit Pipeline (`1` to `6`)
 
-1. **`1` Orchestrate in Natural Language (or Trigger Automatically):** You tell `SecBox Dot` what you want (audit a repo, check open PRs, onboard a repo automatically, or change the nightly schedule time). Runs also start automatically on Pull Requests or on the nightly fleet timer (`01:30 UTC` / `8:30 PM EST`).
-2. **`2` Approve & Isolate the Code:** Before any tool runs, `agents/scope.yaml` verifies authorization, GitHub Actions checks out the exact pinned target commit into a separate temporary folder, and edits happen in an isolated Git worktree branch so `main` stays safe.
-3. **`3` Run Offline Scanners (Before):** SecBox mounts the target read-only inside an air-gapped Docker container (no network egress, dropped Linux capabilities, non-root user) alongside shared `rules/` and records exact Before counts using Checkov, Trivy, Bandit, and offline Semgrep.
-4. **`4` Draft Fixes With AI (Optional):** When `GEMINI_API_KEY` is configured for remediation runs, Gemini CLI pairs findings with the matching specialist persona (Cloud, Container, AI/MCP, Red, Blue, or Purple) and patches only the isolated branch.
-5. **`5` Re-Scan to Prove the Fix (After):** SecBox immediately runs the exact same offline scanners again on the updated code and compares Before vs. After totals. If findings increase (`REGRESSION`), Draft PR creation is blocked.
-6. **`6` Deliver Verified Results:** Verified runs upload SARIF 2.1.0 alerts to GitHub Security, comment finding tables onto Pull Requests, open Draft PRs on self-audits, and store JSON and Markdown artifacts (`cyber-audit-reports-<job>`).
+1. **`1` Trigger the Audit:** Start a run from **GitHub Actions → Run workflow** by entering a single `repo` (`owner/repo` or GitHub URL), let the nightly fleet timer (`01:30 UTC` / `8:30 PM EST`) sweep your configured repositories, open a Pull Request on `secbox`, or optionally trigger runs via `SecBox Dot`.
+2. **`2` Scope Check, Commit Context & Stack Detection:** `agents/scope.yaml` verifies authorization, external repositories are cloned into a separate temporary workspace with git history intact, recent commits (`recent-commits.txt`) are captured, and `detect_repo_profile()` infers the tech stacks and best specialist role (`auto`).
+3. **`3` Run Offline Scanners (Before):** SecBox mounts the repository read-only inside an air-gapped `--network none` Docker container alongside shared `rules/` and runs `Checkov`, `Trivy` (config + secrets), `Bandit`, `Gitleaks --redact` (git commit history), and offline `Semgrep`, generating `baseline-counts.json` and a compact `baseline-top-findings.md` digest.
+4. **`4` Gemini Security Analysis or Patching:** When `GEMINI_API_KEY` is configured:
+   * On external repo audits, single-shot Gemini pairs the baseline digest, recent commits, and flagged source excerpts with specialist rules (`cloud-sec`, `container-sec`, `ai-sec`, or `red-team`) to deliver an immediate evidence-backed audit report.
+   * On `secbox` self-audits with `--auto-pr`, Gemini CLI works inside an isolated task Git worktree (`agent/<task-id>`) to draft code fixes.
+5. **`5` Verification Gate (After):** If repository files were modified, SecBox re-runs the exact same offline scanner suite post-patch (`VERIFIED_CLEAN`, `VERIFIED_REDUCTION`, `NO_CHANGE`, or `REGRESSION`); read-only external audits record a `READ_ONLY_AUDIT` verification verdict.
+6. **`6` Deliver Outputs:** Runs upload `reports/latest.sarif` to GitHub Code Scanning, archive per-repo artifacts (`cyber-audit-reports-<job>` containing `baseline-counts.json`, `baseline-top-findings.md`, `recent-commits.txt`, and `audit-*.md`), post PR summaries on Pull Requests, and open Draft PRs on self-audits.
 
 #### Independent Rules & Guardrail Testing (`7`)
 
-7. **`7` Nightly Cyber Range Regression:** On its own schedule (`02:00 UTC` / `9:00 PM EST`) and on PRs changing `rules/`, SecBox tests shared Checkov, Semgrep, and YARA rules plus sandbox capability drops against intentional practice weaknesses (`labs/vulnerable-stack/`). This outputs `scorecard.md` and keeps synthetic test findings completely isolated from real repository reports.
+7. **`7` Nightly Cyber Range Regression:** On its own schedule (`02:00 UTC` / `9:00 PM EST`) and on PRs editing `rules/`, `runner/cyber_range.py` tests shared Checkov, Semgrep, and YARA rules plus kernel capability enforcement (`CapEff: 0000000000000000`, `uid=1001`) against `labs/vulnerable-stack/`, writing `reports/cyber-range/scorecard.md` completely separate from real repo reports.
 
 ---
 
-## How the Workflows and Nightly Cron Schedules Work
+## How Workflows and Nightly Cron Schedules Work
 
-* **Audit & Fleet Sweep (`.github/workflows/cyber-audit.yml`):**
-  Every run starts with `plan` (`runner/plan_targets.py`). On Pull Requests or explicit `target_repo` dispatches, it scans that exact target commit. On the nightly `01:30 UTC` (`8:30 PM EST`) schedule, `plan` discovers targets in order:
-  1. Repositories stored in `SECBOX_TARGET_REPOS` or `agents/targets.yaml` (parallel isolated jobs).
-  2. Trusted open `secbox-task` GitHub Issues (auto-commented and closed when `done`).
-  3. Fallback self-audit of SecBox core files (`runner/`, `sandboxes/`, `docker/`, `.github/`, `rules/`) only when no company targets or open tasks exist (never `labs/`).
-* **Cyber Range Regression (`.github/workflows/cyber-range.yml`):**
-  Runs at `02:00 UTC` (`9:00 PM EST`) and on PRs editing `rules/**` to validate rule hits and container capability enforcement (`id && capsh --print`), writing `reports/cyber-range/scorecard.md`.
+* **Audit & Nightly Fleet Workflow (`.github/workflows/cyber-audit.yml`):**
+  Runs a fast `plan` job (`runner/plan_targets.py`) followed by parallel isolated `cyber-audit` jobs:
+  * **1-Input Dispatch (`workflow_dispatch`):** Accepts `repo` (`owner/repo` or URL), optional `target_ref`, `target_paths`, `role` (defaults to `auto`), `dry_run`, and `task_prompt`.
+  * **Pull Request Gate (`pull_request`):** Runs deterministic offline scanners on changes to CI workflows, Docker sandbox configs, `rules/`, or runner scripts and comments findings onto the PR.
+  * **Nightly Schedule (`01:30 UTC` / `8:30 PM EST`):** Sweeps in priority order: (1) repos listed in `SECBOX_TARGET_REPOS` or `agents/targets.yaml`, (2) open trusted `secbox-task` GitHub Issues, or (3) fallback self-audit of `secbox` core folders (`runner/`, `sandboxes/`, `docker/`, `.github/`, `rules/`) when no external targets or open issues exist. Never scans `labs/vulnerable-stack/`.
+* **Cyber Range Regression Workflow (`.github/workflows/cyber-range.yml`):**
+  Runs at `02:00 UTC` (`9:00 PM EST`) and on PRs changing `rules/**` or `labs/**` to validate rule hits and container capability drops (`scorecard.md`).
 
-> **GitHub Actions Note:** GitHub executes `cron` schedules on a best-effort queue (typically within 5 to 20 minutes) and pauses scheduled runs after 60 days of repository inactivity.
+> **GitHub Actions Note:** GitHub executes `cron` schedules on a best-effort queue (typically within 5 to 20 minutes) and pauses schedules after 60 days of repository inactivity.
 
 ---
 
@@ -86,101 +86,117 @@ Instead of asking engineering teams to manually copy-paste YAML pipelines across
 
 | Layer | Technologies & Standards |
 | :--- | :--- |
-| **Natural-Language Control** | ChatGPT Custom GPT (`SecBox Dot`), GitHub REST API (`docs/chatgpt-dot-openapi.yaml`), Fine-grained PAT |
 | **CI/CD & Orchestration** | GitHub Actions (`cyber-audit.yml`, `cyber-range.yml`, `action.yml`), Matrix Fleet Planner (`plan_targets.py`), Git Worktrees |
-| **AI Remediation** | Google Gemini CLI (`@google/gemini-cli`, `gemini-4-hydrogen`) |
+| **AI Audit & Remediation** | Google Gemini API & Gemini CLI (`gemini-4-hydrogen`, `gemini-3.8-flash`, `gemini-3.5-flash-lite` auto-fallback) |
 | **Sandbox Isolation** | Docker (`--cap-drop=ALL`, `no-new-privileges`, `--network none`, `UID 1001`), Optional Incus KVM VMs |
-| **Scanners & Rule Packs** | Checkov (+ custom YAML policies), Trivy, Bandit, Gitleaks (`--redact` commit scan), Semgrep (offline custom rules), Falco 0.35+, YARA |
-| **Reporting & Issue Queue** | SARIF 2.1.0, Structured JSON Counts, Draft PRs, PR Comments, Trusted `secbox-task` Issues |
+| **Scanners & Rule Packs** | Checkov (+ custom YAML policies), Trivy, Bandit, Gitleaks (`--redact` commit history), Semgrep (offline custom rules), Falco 0.35+, YARA |
+| **Reporting & Issue Queue** | SARIF 2.1.0, Compact Findings Digest, Recent Commit Logs, Draft PRs, Trusted `secbox-task` Issues |
+| **Optional Chat Control** | ChatGPT Custom GPT (`SecBox Dot`) via GitHub REST API ([OpenAPI schema](docs/chatgpt-dot-openapi.yaml)) |
 
 ---
 
-## Setup & Deployment
+## Setup (2 Minutes, GitHub Only)
 
-You never need to copy-paste security workflow YAML into your organization's other repositories manually. Set up the central `secbox` repository and `SecBox Dot` once, then let the agent handle everything else.
+No local servers, VPNs, or ChatGPT integrations are required to run SecBox.
 
-### Step 1: Fork & Configure Secrets in `secbox`
+1. **Fork or clone SecBox:**
 
-1. Fork or clone `https://github.com/ritvikindupuri/secbox` into your GitHub account or organization.
-2. Create a free **Gemini API key** at [aistudio.google.com/apikey](https://aistudio.google.com/apikey).
-3. In your `secbox` repo, open **Settings → Secrets and variables → Actions → New repository secret**:
-   * `GEMINI_API_KEY`: Your Google AI Studio key (defaults to `gemini-4-hydrogen`; override via variable `GEMINI_MODEL`).
-   * `SECBOX_TARGET_TOKEN` *(required only if auditing private target repositories)*: Read-only token covering the private target repos you want `cyber-audit.yml` to clone.
-   * `NTFY_TOPIC` *(optional)*: Private `ntfy` topic for run alerts.
+   ```bash
+   git clone https://github.com/ritvikindupuri/secbox.git
+   cd secbox
+   ```
 
-### Step 2: Connect Your Agent Orchestrator (`SecBox Dot`)
+2. **Add your free Gemini API key** from [aistudio.google.com/apikey](https://aistudio.google.com/apikey) in **Settings → Secrets and variables → Actions → Secrets**:
+   * **`GEMINI_API_KEY`**: Enables Gemini security reports and fallback resilience (uses `gemini-4-hydrogen` first and fails over to `gemini-3.8-flash` / `gemini-3.5-flash-lite`; override primary model anytime via variable `GEMINI_MODEL`).
+   * **`SECBOX_TARGET_TOKEN`** *(optional)*: Read-only token if scanning **private** external repositories.
+   * **`NTFY_TOPIC`** *(optional)*: Private `ntfy` topic for push alerts.
 
-1. **Generate one Fine-grained PAT** (**GitHub Settings → Developer settings → Personal access tokens → Fine-grained tokens**):
-   * Set **Repository access** to **All repositories** (or select `secbox` plus the repositories you want `Dot` to onboard and scan).
-   * Grant permissions: **Actions (`Read and write`)**, **Contents (`Read and write`)**, **Workflows (`Read and write`)**, **Pull requests (`Read and write`)**, **Issues (`Read and write`)**, **Variables (`Read and write`)**, and **Metadata (`Read-only`)**.
-2. **Create `SecBox Dot` in ChatGPT:**
-   * Open **Explore GPTs → + Create** and name it **`SecBox Dot`**.
-   * Under **Capabilities**, enable **Code Interpreter** (so the agent Base64-encodes YAML cleanly when creating/updating workflow or config files).
-   * Under **Actions → Create new action**, paste [`docs/chatgpt-dot-openapi.yaml`](docs/chatgpt-dot-openapi.yaml) and set **Authentication** to **API Key → Bearer** with your PAT. Save as **Only me**.
-3. **Initialize `SecBox Dot`** by sending this first message (swap `ritvikindupuri` for your GitHub owner if forked):
+3. **Set your nightly fleet repositories (optional):**
+   Under **Settings → Secrets and variables → Actions → Variables**, add **`SECBOX_TARGET_REPOS`** with comma-separated repositories (for example, `ritvikindupuri/AssumeBound,ritvikindupuri/my-checkov-policies@master`), or commit `agents/targets.yaml` (from `agents/targets.example.yaml`).
 
-```text
-You are SecBox Dot, my autonomous DevSecOps orchestrator for `ritvikindupuri/secbox` (`owner="ritvikindupuri"`, `repo="secbox"`, `ref="main"`, `dry_run="false"`).
+---
 
-Rules:
-1. Immediate repo audit (1 input): When I give you a repo (`owner/repo` or GitHub URL), pass `repo` (and optional `target_ref` if pinning a commit from `listRepoCommits`, `role="auto"` unless specified, and optional `task_prompt`), then call `triggerCyberAudit`.
-2. Auto-pick repo: If I don't name a repo, call `listUserRepos` (skip `secbox`), `getRepoContents`, and `listRepoCommits`, tell me the chosen repo and commit SHA, and trigger `triggerCyberAudit` with `repo`.
-3. Check PRs on any repo: Call `listAgentPullRequests` on the requested `{owner}/{repo}`, take each open PR's `head.sha`, and trigger `triggerCyberAudit` pinned to that PR SHA.
-4. Automatically onboard a repo (no manual user YAML): When I ask to enable nightly scans or automatic PR checks on `<owner>/<repo>`:
-   - Update `SECBOX_TARGET_REPOS` in `secbox` using `createRepoVariable` / `updateRepoVariable` (append `<owner>/<repo>` to the comma-separated list).
-   - Check if `.github/workflows/secbox.yml` exists in `<owner>/<repo>` via `getRepoContents`. If missing, use `getBranchRef` -> `createBranchRef` (`refs/heads/secbox/enable-pr-gate`) -> `updateRepoFile` (use Python Code Interpreter to base64-encode a workflow calling `uses: ritvikindupuri/secbox@main`) -> `createPullRequest` so the repo team simply clicks Merge.
-5. Configure schedule or `targets.yaml`: When I ask to change nightly audit time/days or `agents/targets.yaml`, fetch the file + `sha` via `getRepoContents`, modify the YAML or `cron:` line cleanly, base64-encode with Code Interpreter, and save via `updateRepoFile`.
-6. Cyber Range, status, PRs & queueing: Use `triggerCyberRange` for 6-agent drills, `listAuditRuns` for run status, `listAgentPullRequests` for open PRs, and `createCyberTaskIssue` (label `secbox-task` with `role:`, `target_repo:`, `target_ref:`, `target_paths:`) to queue tasks.
+## Usage Guide
 
-Reply with "SecBox Dot online" and keep answers concise.
+### 1. Audit Any Repository With 1 Input
+
+1. Open **Actions → SecBox DevSecOps Audit & PR Gate → Run workflow**.
+2. Paste a repo slug or full GitHub URL into **`repo`** (for example, `ritvikindupuri/my-checkov-policies` or `https://github.com/ritvikindupuri/AssumeBound`).
+3. Leave everything else at defaults (`role: auto`, `target_ref` empty) and click **Run workflow**.
+4. Inspect the completed run's **`cyber-audit-reports-<repo>`** artifact for:
+   * `baseline-counts.json` & `baseline-top-findings.md` (Checkov, Trivy, Bandit, redacted Gitleaks commit hits, Semgrep)
+   * `recent-commits.txt` (detected stacks, last 10 commits, and recent file changes)
+   * `audit-<run>-<role>.md` (Gemini audit findings and `Verification Verdict`)
+   * **Security → Code scanning** alerts (`latest.sarif`)
+
+### 2. Queue Specific Tasks via GitHub Issues
+
+Open an Issue labeled `secbox-task` (by a repo owner or collaborator) with optional metadata:
+
+```markdown
+role: auto
+target_repo: ritvikindupuri/AssumeBound
+target_ref: main
+
+Audit Terraform, CI workflows, and commit history for secret exposure or excessive privileges.
 ```
 
----
+The `01:30 UTC` schedule consumes open trusted `secbox-task` Issues automatically, posts a summary comment, and closes completed issues.
 
-## Natural-Language Usage Guide
+### 3. Extend Shared Detection-as-Code Rules (`rules/`)
 
-Once initialized, control everything in plain English from ChatGPT web or mobile:
+Add custom rules under `rules/` so both `cyber-range.yml` (regression) and `cyber-audit.yml` / `static_scan.py` (real scans) enforce them automatically:
+* [`rules/semgrep/secbox-ai-mcp.yaml`](rules/semgrep/secbox-ai-mcp.yaml): Offline Python/MCP rules (`shell=True`, `eval`/`exec`, `verify=False`, uncanonicalized path joins).
+* [`rules/checkov/secbox_aws_wildcard_iam.yaml`](rules/checkov/secbox_aws_wildcard_iam.yaml) & [`rules/checkov/secbox_k8s_dockersock.yaml`](rules/checkov/secbox_k8s_dockersock.yaml): Custom Checkov Terraform IAM and Kubernetes `docker.sock` rules.
+* [`rules/falco/secbox-runtime.yaml`](rules/falco/secbox-runtime.yaml): CNCF Falco 0.35+ container runtime rules with least-privilege exceptions.
+* [`rules/yara/secbox-ai-egress.yar`](rules/yara/secbox-ai-egress.yar): Offline secret prefix and prompt-injection signatures.
 
-* **Onboard a New Company Repo Automatically:**
-  *"Onboard `acme-corp/payments-api`: add it to our nightly scans and open a PR installing automatic SecBox PR checks on it."*
-* **Scan Open PRs Across a Repo Without Installing Anything First:**
-  *"Check open PRs on `ritvikindupuri/AssumeBound` and audit their latest commits."*
-* **Change Nightly Schedule Time & Days:**
-  *"Move our nightly audit schedule to 10:00 PM EST Monday through Friday."*
-* **Audit at a Pinned Commit:**
-  *"Pin `ritvikindupuri/AssumeBound` to its latest commit on `main` and run a Cloud Security audit."*
-* **Run 6-Agent Cyber Range Drills:**
-  *"Run the 6-agent Cyber Range across Cloud, Container, and AI domains and summarize the scorecard."*
-* **Check Status, Results & Queue Tasks:**
-  *"How did last night's runs finish?"* / *"Queue a container audit on `acme-corp/worker` for tonight."*
-
-### Local / CLI Execution (Optional)
+### 4. Local / Self-Hosted Execution (Docker Required)
 
 ```bash
 docker build -t cyber-toolbox:latest -f docker/Dockerfile.cyber-toolbox docker
 pip install pyyaml requests
 
+# Full deterministic offline suite (Checkov, Trivy, Bandit, Gitleaks --redact, Semgrep)
 python3 runner/static_scan.py --workspace /path/to/repo --out-dir reports --label baseline
+
+# Run autonomous runner or Cyber Range locally
+export GEMINI_API_KEY="your-key"
 python3 runner/overnight_runner.py --agent gemini --worktree --verify-fixes --dry-run
 python3 runner/cyber_range.py --domain all --mode deterministic-only
 ```
 
 ---
 
-## Extending Detection-as-Code Rules (`rules/`)
+## Appendix: Optional ChatGPT Control (`SecBox Dot`)
 
-Custom rules placed under `rules/` are regression-tested every night by `cyber-range.yml` and automatically enforced on real scans:
-* [`rules/semgrep/secbox-ai-mcp.yaml`](rules/semgrep/secbox-ai-mcp.yaml): Offline Python/MCP rules (`shell=True`, `eval`/`exec`, `verify=False`, uncanonicalized path joins).
-* [`rules/checkov/secbox_aws_wildcard_iam.yaml`](rules/checkov/secbox_aws_wildcard_iam.yaml) & [`rules/checkov/secbox_k8s_dockersock.yaml`](rules/checkov/secbox_k8s_dockersock.yaml): Custom Checkov Terraform IAM and Kubernetes `docker.sock` rules.
-* [`rules/falco/secbox-runtime.yaml`](rules/falco/secbox-runtime.yaml): CNCF Falco 0.35+ container runtime rules with least-privilege exceptions.
-* [`rules/yara/secbox-ai-egress.yar`](rules/yara/secbox-ai-egress.yar): Offline secret prefix and prompt-injection signatures.
+SecBox does not require ChatGPT, **but** if you want to trigger 1-input repo audits, check open PRs across repos, edit `SECBOX_TARGET_REPOS` or cron schedules, or open onboarding PRs (`action.yml`) in plain English from ChatGPT mobile/web:
+
+1. Create a Fine-grained GitHub PAT (**All repositories**, permissions: **Actions `R/W`**, **Contents `R/W`**, **Workflows `R/W`**, **Pull requests `R/W`**, **Issues `R/W`**, **Variables `R/W`**, **Metadata `Read-only`**).
+2. In ChatGPT (**Explore GPTs → + Create**): enable **Code Interpreter**, paste [`docs/chatgpt-dot-openapi.yaml`](docs/chatgpt-dot-openapi.yaml) under **Actions**, and set **Bearer** auth with your PAT.
+3. Initialize **`SecBox Dot`** with this prompt:
+
+```text
+You are SecBox Dot, my DevSecOps orchestrator for `ritvikindupuri/secbox` (`owner="ritvikindupuri"`, `repo="secbox"`, `ref="main"`, `dry_run="false"`).
+
+Rules:
+1. Immediate repo audit (1 input): When I give you a repo (`owner/repo` or GitHub URL), pass `repo` (plus optional `target_ref` from `listRepoCommits`, `role="auto"` unless specified, and optional `task_prompt`) to `triggerCyberAudit`.
+2. Auto-pick repo: If I don't name a repo, call `listUserRepos` (skip `secbox`), `getRepoContents`, and `listRepoCommits`, tell me the repo and SHA, and trigger `triggerCyberAudit`.
+3. Check PRs on any repo: Call `listAgentPullRequests` on `{owner}/{repo}`, grab each open PR's `head.sha`, and trigger `triggerCyberAudit` pinned to that PR SHA.
+4. Auto-onboard a repo: Update `SECBOX_TARGET_REPOS` via `createRepoVariable` / `updateRepoVariable`, and if `.github/workflows/secbox.yml` is missing in `<owner>/<repo>`, create branch `secbox/enable-pr-gate` and open a PR calling `uses: ritvikindupuri/secbox@main`.
+5. Edit schedule or `targets.yaml`: Fetch `sha` via `getRepoContents`, base64-encode updates via Code Interpreter, and save via `updateRepoFile`.
+6. Use `triggerCyberRange`, `listAuditRuns`, and `createCyberTaskIssue` (label `secbox-task`) for drills, status, and nightly queueing.
+
+Reply with "SecBox Dot online" and keep answers concise.
+```
 
 ---
 
 ## Technical Documentation
 
-* **[Technical Documentation](docs/TECHNICAL_DOCUMENTATION.md):** Deep dive into sandbox boundaries, Before/After verification verdicts, shared `rules/` formats, schemas, and internal workflow mechanics.
-* **[Agent OpenAPI Schema](docs/chatgpt-dot-openapi.yaml):** Full OpenAPI 3.1.0 specification for natural-language GitHub orchestration via `SecBox Dot`.
+* **[Technical Documentation](docs/TECHNICAL_DOCUMENTATION.md):** Sandbox flags, Gitleaks `--redact`, Before/After verdicts, custom rule packs, schemas, and CLI reference.
+* **[Reusable Action](action.yml):** Composite GitHub Action underlying PR checks (`uses: ritvikindupuri/secbox@main`).
+* **[Optional Agent OpenAPI Schema](docs/chatgpt-dot-openapi.yaml):** OpenAPI 3.1.0 spec for ChatGPT Custom GPT orchestration.
 
 ---
 
