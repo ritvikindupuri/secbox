@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -47,11 +48,19 @@ def _run_docker_tool(workspace: Path, rules_dir: Path, inner_cmd: str, dry_run: 
         "--pids-limit=256",
         "--memory=2g",
         "--cpus=2",
+        "--tmpfs",
+        "/tmp:rw,noexec,nosuid,size=512m",
         "--network",
         "none",
         "-v",
         f"{workspace.resolve()}:/workspace:ro",
     ]
+    session_id = os.environ.get("SECBOX_SESSION_ID", "").strip()
+    space_name = os.environ.get("SECBOX_SPACE_NAME", "").strip()
+    if session_id:
+        cmd.extend(["--label", f"secbox.session={session_id}"])
+    if space_name:
+        cmd.extend(["--label", f"secbox.space={space_name}"])
     if rules_dir.exists():
         cmd.extend(["-v", f"{rules_dir.resolve()}:/rules:ro"])
     cmd.extend([SANDBOX_IMAGE, "bash", "-lc", inner_cmd])

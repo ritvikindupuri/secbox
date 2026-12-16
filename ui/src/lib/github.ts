@@ -13,6 +13,7 @@ export interface GitHubRepo {
 export interface WorkflowRun {
   id: number;
   name: string;
+  display_title?: string;
   workflow_id: number;
   path: string;
   status: "queued" | "in_progress" | "completed" | "waiting" | string;

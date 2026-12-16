@@ -1,4 +1,5 @@
 name: SecBox DevSecOps Audit & PR Gate
+run-name: ${{ inputs.session_id && format('SPACE {0} · {1}', inputs.session_id, inputs.repo || inputs.target_repo || 'fleet') || 'SecBox DevSecOps Audit & PR Gate' }}
 
 on:
   pull_request:
@@ -48,6 +49,16 @@ on:
         type: string
       target_repo:
         description: "Optional alias for repo (owner/repo)"
+        required: false
+        default: ""
+        type: string
+      space_name:
+        description: "Optional Space identifier for UI sessions"
+        required: false
+        default: ""
+        type: string
+      session_id:
+        description: "Optional ephemeral sandbox session ID (auto-generated when omitted)"
         required: false
         default: ""
         type: string
@@ -127,7 +138,7 @@ jobs:
             echo "Skipping Gemini CLI install (PR gate mode or GEMINI_API_KEY unset)."
           fi
 
-      - name: Resolve and checkout pinned target workspace
+      - name: Provision ephemeral Space sandbox workspace
         env:
           TARGET_REPO_IN: ${{ matrix.target_repo }}
           TARGET_REF_IN: ${{ matrix.target_ref }}
@@ -136,11 +147,14 @@ jobs:
           PROMPT_IN: ${{ matrix.task_prompt }}
           MODE_IN: ${{ matrix.mode }}
           ISSUE_NUM_IN: ${{ matrix.issue_number }}
+          SPACE_NAME_IN: ${{ inputs.space_name }}
+          SESSION_ID_IN: ${{ inputs.session_id }}
           TARGET_TOKEN: ${{ secrets.SECBOX_TARGET_TOKEN || github.token }}
           SELF_REPO: ${{ github.repository }}
         run: |
           python3 - <<'PY'
-          import os, shutil, subprocess, sys, yaml
+          import json, os, re, shutil, subprocess, sys, yaml
+          from datetime import datetime, timezone
           from pathlib import Path
 
           ws = Path(os.environ["GITHUB_WORKSPACE"])
@@ -155,12 +169,16 @@ jobs:
           prompt = os.environ.get("PROMPT_IN", "").strip()
           mode = os.environ.get("MODE_IN", "").strip()
           issue_num = os.environ.get("ISSUE_NUM_IN", "").strip()
+          raw_session = os.environ.get("SESSION_ID_IN", "").strip() or f"sbx-{os.environ.get('GITHUB_RUN_ID', '0')}-{os.environ.get('GITHUB_RUN_ATTEMPT', '1')}"
+          session_id = re.sub(r"[^A-Za-z0-9._-]", "-", raw_session)[:64]
           token = os.environ.get("TARGET_TOKEN", "").strip()
           self_repo = os.environ.get("SELF_REPO", "ritvikindupuri/secbox").strip()
 
-          target_ws = temp_dir / "target-workspace"
-          if target_ws.exists():
-              shutil.rmtree(target_ws)
+          space_dir = temp_dir / "spaces" / session_id
+          target_ws = space_dir / "target-workspace"
+          if space_dir.exists():
+              shutil.rmtree(space_dir)
+          space_dir.mkdir(parents=True, exist_ok=True)
 
           is_external = bool(target_repo and target_repo.lower() != self_repo.lower())
           if is_external:
@@ -176,6 +194,7 @@ jobs:
               effective_paths = target_paths or "runner,sandboxes,docker,.github,rules"
               effective_repo = self_repo
 
+          space_name = os.environ.get("SPACE_NAME_IN", "").strip() or effective_repo
           commit_sha = subprocess.check_output(
               ["git", "-C", str(scan_ws), "rev-parse", "HEAD"], text=True
           ).strip()
@@ -184,6 +203,28 @@ jobs:
 
           reports_dir = ws / "reports"
           reports_dir.mkdir(parents=True, exist_ok=True)
+          (reports_dir / "sandbox-manifest.json").write_text(
+              json.dumps(
+                  {
+                      "session_id": session_id,
+                      "space_name": space_name,
+                      "target_repo": effective_repo,
+                      "pinned_commit": commit_sha,
+                      "isolation": {
+                          "container": "cyber-toolbox:latest",
+                          "network": "none",
+                          "cap_drop": "ALL",
+                          "no_new_privileges": True,
+                          "tmpfs": "/tmp:rw,noexec,nosuid,size=512m",
+                          "ephemeral_workspace": str(space_dir),
+                      },
+                      "started_at": datetime.now(timezone.utc).isoformat(),
+                      "destroyed_at": None,
+                  },
+                  indent=2,
+              ),
+              encoding="utf-8",
+          )
           recent_log = subprocess.check_output(
               ["git", "-C", str(scan_ws), "log", "-n", "10", "--pretty=format:%h %ad %an: %s", "--date=short"],
               text=True,
@@ -193,6 +234,8 @@ jobs:
               text=True,
           ).strip()[:3000]
           (reports_dir / "recent-commits.txt").write_text(
+              f"Space: {space_name}\n"
+              f"Ephemeral Session ID: {session_id}\n"
               f"Detected Stacks: {', '.join(profile['stacks']) or 'general'}\n"
               f"Assigned Specialist Role: {role}\n\n"
               f"## Last 10 Commits\n{recent_log}\n\n"
@@ -238,6 +281,9 @@ jobs:
 
           with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as fh:
               fh.write(f"SCAN_WORKSPACE={scan_ws}\n")
+              fh.write(f"SPACE_SANDBOX_DIR={space_dir}\n")
+              fh.write(f"SECBOX_SESSION_ID={session_id}\n")
+              fh.write(f"SECBOX_SPACE_NAME={space_name}\n")
               fh.write(f"TARGET_REPO={effective_repo}\n")
               fh.write(f"TARGET_COMMIT_SHA={commit_sha}\n")
               fh.write(f"TARGET_REF_INPUT={target_ref or 'HEAD'}\n")
@@ -318,6 +364,26 @@ jobs:
           PY
           )
           gh pr comment "${{ github.event.pull_request.number }}" --body "${COMMENT}" || true
+
+      - name: Destroy ephemeral Space sandbox
+        if: always()
+        run: |
+          if [ -n "${SECBOX_SESSION_ID:-}" ]; then
+            docker ps -aq --filter "label=secbox.session=${SECBOX_SESSION_ID}" | xargs -r docker rm -f || true
+          fi
+          if [ -n "${SPACE_SANDBOX_DIR:-}" ] && [ -d "${SPACE_SANDBOX_DIR}" ]; then
+            rm -rf "${SPACE_SANDBOX_DIR}"
+          fi
+          python3 - <<'PY'
+          import json
+          from datetime import datetime, timezone
+          from pathlib import Path
+          manifest = Path("reports/sandbox-manifest.json")
+          if manifest.exists():
+              data = json.loads(manifest.read_text(encoding="utf-8"))
+              data["destroyed_at"] = datetime.now(timezone.utc).isoformat()
+              manifest.write_text(json.dumps(data, indent=2), encoding="utf-8")
+          PY
 
       - name: Upload SARIF to GitHub Security
         if: always() && hashFiles('reports/latest.sarif') != ''

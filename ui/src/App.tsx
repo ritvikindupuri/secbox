@@ -1,23 +1,20 @@
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, KeyboardEvent, useCallback, useEffect, useMemo, useState } from "react";
 import {
   CalendarClock,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Cpu,
+  ExternalLink,
   Eye,
   EyeOff,
-  FileCode2,
-  GitBranch,
+  FolderGit2,
   KeyRound,
-  Lock,
   Play,
   Plus,
   RefreshCw,
-  Settings,
   Shield,
-  Sparkles,
+  SlidersHorizontal,
   Trash2,
+  X,
 } from "lucide-react";
 import {
   GitHubClient,
@@ -33,9 +30,19 @@ import {
   parseTargetReposVar,
   updateCronInWorkflowYaml,
 } from "./lib/helpers";
+import {
+  buildSessionPrompt,
+  createSessionId,
+  createSpaceFromRepo,
+  DEFAULT_SPACES,
+  extractSpaceTagFromTitle,
+  filterRunsForSpace,
+  SandboxSpace,
+  SpaceSessionRecord,
+} from "./lib/spaces";
 import { RunItem } from "./components/RunItem";
 
-type TabId = "scan" | "schedule" | "settings";
+type ViewMode = "space" | "schedule" | "settings";
 
 const MODEL_OPTIONS = [
   "gemini-4-hydrogen",
@@ -44,12 +51,38 @@ const MODEL_OPTIONS = [
 ];
 
 const CRON_PRESETS = [
-  { label: "Nightly · 8:30 PM EST", cron: "30 1 * * *" },
-  { label: "Weekdays · 10:00 PM EST", cron: "0 3 * * 1-5" },
-  { label: "Daily · 1:00 AM EST", cron: "0 6 * * *" },
+  { label: "Nightly · 01:30 UTC", cron: "30 1 * * *" },
+  { label: "Weekdays · 03:00 UTC", cron: "0 3 * * 1-5" },
+  { label: "Daily · 06:00 UTC", cron: "0 6 * * *" },
 ];
 
 const RULE_FOLDERS = ["rules/semgrep", "rules/checkov", "rules/falco", "rules/yara"];
+
+function loadSavedSpaces(): SandboxSpace[] {
+  try {
+    const raw = localStorage.getItem("secbox_spaces_v1");
+    if (raw) {
+      const parsed = JSON.parse(raw) as SandboxSpace[];
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {
+    // fall back to default seeded spaces
+  }
+  return DEFAULT_SPACES;
+}
+
+function loadSavedSessions(): SpaceSessionRecord[] {
+  try {
+    const raw = localStorage.getItem("secbox_sessions_v1");
+    if (raw) {
+      const parsed = JSON.parse(raw) as SpaceSessionRecord[];
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return [];
+}
 
 export default function App() {
   const [controlPlane, setControlPlane] = useState(
@@ -58,24 +91,34 @@ export default function App() {
   const [token, setToken] = useState(() => sessionStorage.getItem("secbox_pat") || "");
   const [showPat, setShowPat] = useState(false);
   const [viewerLogin, setViewerLogin] = useState("");
-  const [tab, setTab] = useState<TabId>("scan");
+  const [view, setView] = useState<ViewMode>("space");
 
   const [banner, setBanner] = useState<{ kind: "ok" | "error" | "info"; text: string } | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  // Tab 1: Simple 1-Input Scan + Recent Runs
-  const [targetInput, setTargetInput] = useState("ritvikindupuri/my-checkov-policies");
-  const [showAdvanced, setShowAdvanced] = useState(false);
+  // Perplexity-style Spaces + Ephemeral Session Ledger
+  const [spaces, setSpaces] = useState<SandboxSpace[]>(loadSavedSpaces);
+  const [activeSpaceId, setActiveSpaceId] = useState<string>(
+    () => localStorage.getItem("secbox_active_space") || loadSavedSpaces()[0]?.id || ""
+  );
+  const [sessions, setSessions] = useState<SpaceSessionRecord[]>(loadSavedSessions);
+  const [addingSpace, setAddingSpace] = useState(false);
+  const [newSpaceInput, setNewSpaceInput] = useState("");
+  const [runScopeFilter, setRunScopeFilter] = useState<"space" | "all">("space");
+
+  // Session Launcher Controls
+  const [sessionPrompt, setSessionPrompt] = useState("");
   const [targetRef, setTargetRef] = useState("");
   const [targetPaths, setTargetPaths] = useState("");
   const [role, setRole] = useState("auto");
   const [dryRun, setDryRun] = useState(false);
+  const [showInstructions, setShowInstructions] = useState(false);
   const [userRepos, setUserRepos] = useState<GitHubRepo[]>([]);
   const [targetCommits, setTargetCommits] = useState<RepoCommit[]>([]);
   const [runs, setRuns] = useState<WorkflowRun[]>([]);
 
-  // Tab 2: Fleet, Cron & Cyber Range
+  // Schedule & Fleet
   const [fleetRepos, setFleetRepos] = useState<string[]>([]);
   const [newFleetRepo, setNewFleetRepo] = useState("");
   const [cronInput, setCronInput] = useState("30 1 * * *");
@@ -85,7 +128,7 @@ export default function App() {
   const [selectedRulePath, setSelectedRulePath] = useState("");
   const [selectedRuleText, setSelectedRuleText] = useState("");
 
-  // Tab 3: Secure Keys & AI Model Config
+  // Settings & Encrypted Keys
   const [geminiKeyInput, setGeminiKeyInput] = useState("");
   const [showGeminiKey, setShowGeminiKey] = useState(false);
   const [targetTokenInput, setTargetTokenInput] = useState("");
@@ -94,6 +137,20 @@ export default function App() {
   const [targetTokenMeta, setTargetTokenMeta] = useState<RepoSecretMeta | null>(null);
   const [primaryModel, setPrimaryModel] = useState("gemini-4-hydrogen");
   const [fallbackModels, setFallbackModels] = useState("gemini-3.8-flash,gemini-3.5-flash-lite");
+
+  const activeSpace = useMemo(
+    () => spaces.find((s) => s.id === activeSpaceId) || spaces[0],
+    [spaces, activeSpaceId]
+  );
+
+  // Sync launcher defaults when switching Spaces
+  useEffect(() => {
+    if (!activeSpace) return;
+    setRole(activeSpace.defaultRole || "auto");
+    setTargetPaths(activeSpace.defaultPaths || "");
+    setTargetRef(activeSpace.defaultRef || "");
+    setTargetCommits([]);
+  }, [activeSpace?.id]);
 
   const [owner, repo] = useMemo(() => {
     const slug = normalizeRepoInput(controlPlane);
@@ -106,7 +163,7 @@ export default function App() {
   const refreshAll = useCallback(async () => {
     setSyncing(true);
     try {
-      const runsData = await client.listRuns(owner, repo, 20).catch(() => [] as WorkflowRun[]);
+      const runsData = await client.listRuns(owner, repo, 25).catch(() => [] as WorkflowRun[]);
       setRuns(runsData);
 
       if (token.trim()) {
@@ -154,6 +211,18 @@ export default function App() {
   }, [owner, repo]);
 
   useEffect(() => {
+    localStorage.setItem("secbox_spaces_v1", JSON.stringify(spaces));
+  }, [spaces]);
+
+  useEffect(() => {
+    if (activeSpaceId) localStorage.setItem("secbox_active_space", activeSpaceId);
+  }, [activeSpaceId]);
+
+  useEffect(() => {
+    localStorage.setItem("secbox_sessions_v1", JSON.stringify(sessions.slice(0, 60)));
+  }, [sessions]);
+
+  useEffect(() => {
     sessionStorage.setItem("secbox_pat", token);
   }, [token]);
 
@@ -161,20 +230,40 @@ export default function App() {
     void refreshAll();
   }, [refreshAll]);
 
-  // Lazy-load Detection-as-Code rule list when opening Schedule & Fleet tab
+  // Link runs back to locally created Space sessions using GitHub display_title session IDs
   useEffect(() => {
-    if (tab !== "schedule" || ruleFiles.length > 0) return;
+    if (runs.length === 0 || sessions.length === 0) return;
+    let changed = false;
+    const bySessionId = new Map<string, number>();
+    for (const run of runs) {
+      const tag = extractSpaceTagFromTitle(run.display_title);
+      if (tag) bySessionId.set(tag.sessionId.toLowerCase(), run.id);
+    }
+    const next = sessions.map((s) => {
+      const matchedId = bySessionId.get(s.sessionId.toLowerCase());
+      if (matchedId && s.runId !== matchedId) {
+        changed = true;
+        return { ...s, runId: matchedId };
+      }
+      return s;
+    });
+    if (changed) setSessions(next);
+  }, [runs, sessions]);
+
+  // Lazy-load Detection-as-Code files when opening Fleet & Schedule
+  useEffect(() => {
+    if (view !== "schedule" || ruleFiles.length > 0) return;
     void Promise.all(
       RULE_FOLDERS.map((folder) => client.listDirectory(owner, repo, folder).catch(() => []))
     ).then((lists) => setRuleFiles(lists.flat().filter((item) => item.type === "file")));
-  }, [tab, ruleFiles.length, client, owner, repo]);
+  }, [view, ruleFiles.length, client, owner, repo]);
 
-  // Poll every 6s while any run is active
+  // Poll every 6s while any sandbox session is running
   useEffect(() => {
     const active = runs.some((r) => r.status !== "completed");
     if (!active) return;
     const timer = window.setInterval(() => {
-      void client.listRuns(owner, repo, 20).then(setRuns).catch(() => undefined);
+      void client.listRuns(owner, repo, 25).then(setRuns).catch(() => undefined);
     }, 6000);
     return () => window.clearInterval(timer);
   }, [runs, client, owner, repo]);
@@ -190,34 +279,98 @@ export default function App() {
     }
   }
 
-  async function handleStartScan(e: FormEvent) {
-    e.preventDefault();
+  function handleCreateSpace(rawSlug: string) {
+    setBanner(null);
+    try {
+      const created = createSpaceFromRepo(rawSlug);
+      const existing = spaces.find((s) => s.id === created.id);
+      if (existing) {
+        setActiveSpaceId(existing.id);
+      } else {
+        setSpaces((prev) => [created, ...prev]);
+        setActiveSpaceId(created.id);
+      }
+      setNewSpaceInput("");
+      setAddingSpace(false);
+      setView("space");
+    } catch (e) {
+      setBanner({ kind: "error", text: e instanceof Error ? e.message : "Invalid repository" });
+    }
+  }
+
+  function handleRemoveSpace(id: string) {
+    if (spaces.length <= 1) return;
+    const remaining = spaces.filter((s) => s.id !== id);
+    setSpaces(remaining);
+    if (activeSpaceId === id && remaining[0]) {
+      setActiveSpaceId(remaining[0].id);
+    }
+  }
+
+  function updateActiveSpace(patch: Partial<SandboxSpace>) {
+    if (!activeSpace) return;
+    setSpaces((prev) => prev.map((s) => (s.id === activeSpace.id ? { ...s, ...patch } : s)));
+  }
+
+  async function launchSandboxSession() {
+    if (!activeSpace) return;
     if (!token.trim()) {
-      setTab("settings");
-      setBanner({ kind: "error", text: "Paste your GitHub PAT in Settings & Keys first to start scans." });
+      setView("settings");
+      setBanner({ kind: "error", text: "Add your GitHub PAT in Settings & Keys before starting a sandbox session." });
       return;
     }
-    const slug = normalizeRepoInput(targetInput);
-    if (!slug) {
-      setBanner({ kind: "error", text: "Enter a GitHub repository URL or owner/repo first." });
-      return;
-    }
+
+    const sessionId = createSessionId();
+    const combinedPrompt = buildSessionPrompt(activeSpace.customInstructions, sessionPrompt);
+
     setSaving(true);
     setBanner(null);
     try {
       await client.dispatchWorkflow(owner, repo, "cyber-audit.yml", "main", {
-        repo: slug,
+        repo: activeSpace.repo,
+        space_name: activeSpace.repo,
+        session_id: sessionId,
         target_ref: targetRef.trim(),
         target_paths: targetPaths.trim(),
         role,
         dry_run: dryRun ? "true" : "false",
+        task_prompt: combinedPrompt,
       });
-      setBanner({ kind: "ok", text: `Scan started for ${slug}. Live status updates every 6 seconds.` });
+
+      const record: SpaceSessionRecord = {
+        sessionId,
+        spaceId: activeSpace.id,
+        repo: activeSpace.repo,
+        prompt: sessionPrompt.trim(),
+        role,
+        ref: targetRef.trim(),
+        paths: targetPaths.trim(),
+        dryRun,
+        dispatchedAt: new Date().toISOString(),
+      };
+      setSessions((prev) => [record, ...prev]);
+      setSessionPrompt("");
+      setBanner({
+        kind: "ok",
+        text: `Provisioned ephemeral sandbox ${sessionId} for ${activeSpace.repo}. Workspace destroys automatically when done.`,
+      });
       setTimeout(() => void refreshAll(), 2200);
-    } catch (e2) {
-      setBanner({ kind: "error", text: e2 instanceof Error ? e2.message : "Could not start scan" });
+    } catch (e) {
+      setBanner({ kind: "error", text: e instanceof Error ? e.message : "Could not launch sandbox session" });
     } finally {
       setSaving(false);
+    }
+  }
+
+  function handleComposerSubmit(e: FormEvent) {
+    e.preventDefault();
+    void launchSandboxSession();
+  }
+
+  function handleComposerKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+      e.preventDefault();
+      void launchSandboxSession();
     }
   }
 
@@ -226,14 +379,15 @@ export default function App() {
     try {
       await client.deleteRun(owner, repo, runId);
       setRuns((prev) => prev.filter((r) => r.id !== runId));
+      setSessions((prev) => prev.filter((s) => s.runId !== runId));
       setBanner({ kind: "ok", text: `Deleted run #${runId}.` });
     } catch (e) {
       setBanner({ kind: "error", text: e instanceof Error ? e.message : "Could not delete run" });
     }
   }
 
-  async function handleClearFailedRuns() {
-    const failed = runs.filter((r) => r.status === "completed" && r.conclusion === "failure");
+  async function handleClearFailedRuns(targetRuns: WorkflowRun[]) {
+    const failed = targetRuns.filter((r) => r.status === "completed" && r.conclusion === "failure");
     if (failed.length === 0) return;
     setSaving(true);
     setBanner(null);
@@ -241,7 +395,9 @@ export default function App() {
       for (const r of failed) {
         await client.deleteRun(owner, repo, r.id);
       }
-      setRuns((prev) => prev.filter((r) => !(r.status === "completed" && r.conclusion === "failure")));
+      const deletedIds = new Set(failed.map((r) => r.id));
+      setRuns((prev) => prev.filter((r) => !deletedIds.has(r.id)));
+      setSessions((prev) => prev.filter((s) => !s.runId || !deletedIds.has(s.runId)));
       setBanner({ kind: "ok", text: `Deleted ${failed.length} failed workflow run(s).` });
     } catch (e) {
       setBanner({ kind: "error", text: e instanceof Error ? e.message : "Failed to clear runs" });
@@ -273,7 +429,7 @@ export default function App() {
           latest.sha
         );
       }
-      setBanner({ kind: "ok", text: `Saved nightly fleet (${fleetRepos.length} repos) & schedule (${cronInput}).` });
+      setBanner({ kind: "ok", text: `Saved nightly fleet (${fleetRepos.length} repos) and schedule (${cronInput}).` });
       await refreshAll();
     } catch (e) {
       setBanner({ kind: "error", text: e instanceof Error ? e.message : "Failed to save schedule & fleet" });
@@ -284,7 +440,7 @@ export default function App() {
 
   async function handleRunRange() {
     if (!token.trim()) {
-      setTab("settings");
+      setView("settings");
       setBanner({ kind: "error", text: "Add your GitHub PAT in Settings & Keys first." });
       return;
     }
@@ -295,10 +451,10 @@ export default function App() {
         domain: "all",
         mode: "deterministic-only",
       });
-      setBanner({ kind: "ok", text: "Detection self-test started (cyber-range.yml)." });
+      setBanner({ kind: "ok", text: "Detection self-test dispatched (cyber-range.yml)." });
       setTimeout(() => void refreshAll(), 2200);
     } catch (e) {
-      setBanner({ kind: "error", text: e instanceof Error ? e.message : "Failed to start self-test" });
+      setBanner({ kind: "error", text: e instanceof Error ? e.message : "Failed to dispatch self-test" });
     } finally {
       setSaving(false);
     }
@@ -306,7 +462,7 @@ export default function App() {
 
   async function handleSaveSecret(name: string, plaintext: string, clearFn: (v: string) => void) {
     if (!token.trim()) {
-      setBanner({ kind: "error", text: "Enter your GitHub PAT above first (requires Secrets: Read & write)." });
+      setBanner({ kind: "error", text: "Verify your GitHub PAT first (requires Secrets: Read & write)." });
       return;
     }
     if (!plaintext.trim()) {
@@ -320,7 +476,7 @@ export default function App() {
       clearFn("");
       setBanner({
         kind: "ok",
-        text: `Encrypted ${name} in browser and saved securely to GitHub Actions Secrets.`,
+        text: `Encrypted ${name} in browser (Curve25519 sealed-box) and uploaded to GitHub Secrets.`,
       });
       await refreshAll();
     } catch (e) {
@@ -332,7 +488,7 @@ export default function App() {
 
   async function handleSaveModels() {
     if (!token.trim()) {
-      setBanner({ kind: "error", text: "Enter your GitHub PAT above first (requires Variables: Read & write)." });
+      setBanner({ kind: "error", text: "Verify your GitHub PAT first (requires Variables: Read & write)." });
       return;
     }
     setSaving(true);
@@ -342,7 +498,7 @@ export default function App() {
       await client.saveVariable(owner, repo, "GEMINI_FALLBACK_MODELS", fallbackModels.trim());
       setBanner({
         kind: "ok",
-        text: `Saved AI models: primary=${primaryModel.trim()}, fallbacks=${fallbackModels.trim()}.`,
+        text: `Updated model chain: ${primaryModel.trim()} -> ${fallbackModels.trim()}.`,
       });
     } catch (e) {
       setBanner({ kind: "error", text: e instanceof Error ? e.message : "Failed to save model variables" });
@@ -362,487 +518,662 @@ export default function App() {
     }
   }
 
-  const failedCount = runs.filter((r) => r.status === "completed" && r.conclusion === "failure").length;
+  const displayedRuns = useMemo(() => {
+    if (runScopeFilter === "all" || !activeSpace) return runs;
+    return filterRunsForSpace(runs, activeSpace, sessions);
+  }, [runScopeFilter, activeSpace, runs, sessions]);
+
+  const sessionByRunId = useMemo(() => {
+    const map = new Map<number, SpaceSessionRecord>();
+    for (const s of sessions) {
+      if (s.runId) map.set(s.runId, s);
+    }
+    return map;
+  }, [sessions]);
+
+  const failedDisplayed = displayedRuns.filter(
+    (r) => r.status === "completed" && r.conclusion === "failure"
+  ).length;
 
   return (
-    <div className="app-shell">
-      <header className="topbar">
-        <div className="brand">
-          <img src="./logo.png" alt="SecBox Logo" />
-          <div>
-            <h1 className="brand-title">SecBox</h1>
-            <p className="brand-sub">Simple GitHub Repo &amp; Commit Security Scanner</p>
+    <div className="workspace-shell">
+      <aside className="rail">
+        <div className="rail-brand">
+          <div className="rail-brand-left">
+            <img src="./logo.png" alt="SecBox" />
+            <span className="rail-brand-name">SecBox</span>
           </div>
+          <span className="rail-tag">SPACE</span>
         </div>
 
-        <div className="conn-bar">
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => void refreshAll()} disabled={syncing}>
-            <RefreshCw size={14} /> {syncing ? "Syncing..." : "Refresh"}
-          </button>
+        <div className="rail-section-head">
+          <span>Spaces</span>
           <button
             type="button"
-            className={viewerLogin ? "pill pill-green" : "pill pill-amber"}
-            style={{ cursor: "pointer" }}
-            onClick={() => setTab("settings")}
+            className="icon-btn"
+            onClick={() => setAddingSpace((prev) => !prev)}
+            title="New repository space"
+            aria-label="New repository space"
           >
-            {viewerLogin ? <CheckCircle2 size={13} /> : <KeyRound size={13} />}
-            {viewerLogin ? `Connected: @${viewerLogin}` : "Connect GitHub PAT"}
+            <Plus size={14} />
           </button>
         </div>
-      </header>
 
-      <nav className="tabs">
-        <button className={`tab-btn ${tab === "scan" ? "active" : ""}`} onClick={() => setTab("scan")}>
-          <Shield size={16} /> Scan
-        </button>
-        <button className={`tab-btn ${tab === "schedule" ? "active" : ""}`} onClick={() => setTab("schedule")}>
-          <CalendarClock size={16} /> Schedule &amp; Fleet
-        </button>
-        <button className={`tab-btn ${tab === "settings" ? "active" : ""}`} onClick={() => setTab("settings")}>
-          <Settings size={16} /> Settings &amp; Keys
-        </button>
-      </nav>
-
-      {banner && (
-        <div className={`banner ${banner.kind === "error" ? "banner-error" : banner.kind === "ok" ? "banner-ok" : "banner-info"}`}>
-          {banner.text}
-        </div>
-      )}
-
-      {tab === "scan" && (
-        <div className="grid-2">
-          <form className="card" onSubmit={handleStartScan}>
-            <h2>Scan a GitHub Repository</h2>
-            <p className="card-desc">
-              Paste any repository URL or <code>owner/repo</code>. SecBox checks git commit history for leaked keys
-              and scans Cloud, Container, CI, and AI code in an isolated container.
-            </p>
-
-            <div className="field">
-              <label>GitHub Repository</label>
-              <input
-                className="input"
-                value={targetInput}
-                onChange={(e) => setTargetInput(e.target.value)}
-                placeholder="https://github.com/ritvikindupuri/AssumeBound"
-              />
-            </div>
-
+        {addingSpace && (
+          <div className="new-space-box">
+            <input
+              className="input input-compact"
+              value={newSpaceInput}
+              onChange={(e) => setNewSpaceInput(e.target.value)}
+              placeholder="owner/repo or GitHub URL"
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  handleCreateSpace(newSpaceInput);
+                }
+              }}
+            />
             {userRepos.length > 0 && (
-              <div className="field">
-                <label>Or choose one of your repositories</label>
-                <select
-                  className="select"
-                  value=""
-                  onChange={(e) => {
-                    if (e.target.value) setTargetInput(e.target.value);
-                  }}
-                >
-                  <option value="">Pick a repository ({userRepos.length})...</option>
-                  {userRepos.map((r) => (
-                    <option key={r.id} value={r.full_name}>
-                      {r.full_name} {r.private ? "(private)" : "(public)"}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            <div style={{ margin: "10px 0 14px" }}>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => {
-                  const next = !showAdvanced;
-                  setShowAdvanced(next);
-                  if (next && targetCommits.length === 0) void loadTargetCommits(targetInput);
+              <select
+                className="select input-compact"
+                value=""
+                onChange={(e) => {
+                  if (e.target.value) handleCreateSpace(e.target.value);
                 }}
               >
-                {showAdvanced ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                Optional overrides (branch/commit, paths, role)
-              </button>
-            </div>
-
-            {showAdvanced && (
-              <div style={{ padding: 12, borderRadius: 10, background: "var(--surface-alt)", marginBottom: 14 }}>
-                <div className="field">
-                  <label>Branch or Commit SHA</label>
-                  <div className="row">
-                    <input
-                      className="input"
-                      style={{ flex: 1 }}
-                      list="commit-options"
-                      value={targetRef}
-                      onChange={(e) => setTargetRef(e.target.value)}
-                      placeholder="Default branch HEAD"
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => void loadTargetCommits(targetInput)}
-                    >
-                      <GitBranch size={13} /> Commits
-                    </button>
-                  </div>
-                  <datalist id="commit-options">
-                    {targetCommits.map((c) => (
-                      <option key={c.sha} value={c.sha}>
-                        {c.sha.slice(0, 7)} — {c.commit.message.split("\n")[0]}
-                      </option>
-                    ))}
-                  </datalist>
-                </div>
-
-                <div className="grid-2">
-                  <div className="field">
-                    <label>Specialist Focus</label>
-                    <select className="select" value={role} onChange={(e) => setRole(e.target.value)}>
-                      <option value="auto">Auto-detect stacks</option>
-                      <option value="red-team">Attack Surface (Red Team)</option>
-                      <option value="cloud-sec">Cloud / Terraform / IAM</option>
-                      <option value="container-sec">Containers / Kubernetes</option>
-                      <option value="ai-sec">AI / MCP / Python</option>
-                    </select>
-                  </div>
-
-                  <div className="field">
-                    <label>Folder Filter (optional)</label>
-                    <input
-                      className="input"
-                      value={targetPaths}
-                      onChange={(e) => setTargetPaths(e.target.value)}
-                      placeholder="Full repo"
-                    />
-                  </div>
-                </div>
-
-                <label className="row" style={{ fontSize: "0.82rem", color: "var(--muted)", cursor: "pointer" }}>
-                  <input type="checkbox" checked={dryRun} onChange={(e) => setDryRun(e.target.checked)} />
-                  Dry run only (skip Gemini summary)
-                </label>
-              </div>
-            )}
-
-            <button type="submit" className="btn btn-primary" disabled={saving}>
-              <Play size={15} /> {saving ? "Starting..." : "Run Security Scan"}
-            </button>
-          </form>
-
-          <div className="card">
-            <div className="row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
-              <h2 style={{ margin: 0 }}>Recent Runs ({runs.length})</h2>
-              {viewerLogin && failedCount > 0 && (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => void handleClearFailedRuns()}
-                  disabled={saving}
-                >
-                  <Trash2 size={13} color="#ef4444" /> Clear {failedCount} Failed
-                </button>
-              )}
-            </div>
-            <p className="card-desc">Expand a run to see live progress, download reports, or delete old runs.</p>
-
-            {runs.slice(0, 10).map((run) => (
-              <RunItem
-                key={run.id}
-                run={run}
-                owner={owner}
-                repo={repo}
-                client={client}
-                canWrite={Boolean(viewerLogin)}
-                onDelete={handleDeleteRun}
-              />
-            ))}
-            {runs.length === 0 && (
-              <div className="banner banner-info">
-                No workflow runs loaded yet (add your GitHub PAT in Settings &amp; Keys or click Refresh).
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {tab === "schedule" && (
-        <div className="grid-2">
-          <div className="card">
-            <h2>Nightly Fleet &amp; Schedule</h2>
-            <p className="card-desc">
-              Repositories listed below are audited automatically on your schedule. Add <code>owner/repo</code> or{" "}
-              <code>owner/repo@branch</code>.
-            </p>
-
-            <div className="row">
-              <input
-                className="input"
-                style={{ flex: 1 }}
-                value={newFleetRepo}
-                onChange={(e) => setNewFleetRepo(e.target.value)}
-                placeholder="ritvikindupuri/AssumeBound"
-              />
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => {
-                  const norm = normalizeRepoInput(newFleetRepo);
-                  if (norm && !fleetRepos.includes(norm)) {
-                    setFleetRepos([...fleetRepos, norm]);
-                    setNewFleetRepo("");
-                  }
-                }}
-              >
-                <Plus size={15} /> Add
-              </button>
-            </div>
-
-            <div className="chip-list">
-              {fleetRepos.map((item) => (
-                <span key={item} className="chip">
-                  {item}
-                  <button
-                    type="button"
-                    onClick={() => setFleetRepos(fleetRepos.filter((x) => x !== item))}
-                    aria-label={`Remove ${item}`}
-                  >
-                    <Trash2 size={12} />
-                  </button>
-                </span>
-              ))}
-              {fleetRepos.length === 0 && <span className="pill">No fleet repos added (falls back to self-audit)</span>}
-            </div>
-
-            <div className="field">
-              <label>Schedule (UTC Cron)</label>
-              <div className="chip-list" style={{ marginTop: 4 }}>
-                {CRON_PRESETS.map((p) => (
-                  <button
-                    key={p.cron}
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => setCronInput(p.cron)}
-                  >
-                    {p.label}
-                  </button>
-                ))}
-              </div>
-              <input
-                className="input"
-                value={cronInput}
-                onChange={(e) => setCronInput(e.target.value)}
-                placeholder="30 1 * * *"
-              />
-            </div>
-
-            <button type="button" className="btn btn-primary" onClick={() => void handleSaveFleetAndCron()} disabled={saving}>
-              Save Fleet &amp; Schedule
-            </button>
-          </div>
-
-          <div className="card">
-            <h2>Detection Rules &amp; Self-Test</h2>
-            <p className="card-desc">
-              Verify custom Checkov, Semgrep, and YARA rules plus sandbox isolation using the Cyber Range.
-            </p>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              style={{ marginBottom: 14 }}
-              onClick={() => void handleRunRange()}
-              disabled={saving}
-            >
-              <Sparkles size={15} /> Run Detection Self-Test
-            </button>
-
-            <div className="chip-list">
-              {ruleFiles.map((f) => (
-                <button
-                  key={f.path}
-                  type="button"
-                  className={`btn btn-sm ${selectedRulePath === f.path ? "btn-primary" : "btn-secondary"}`}
-                  onClick={() => void inspectRuleFile(f)}
-                >
-                  <FileCode2 size={13} /> {f.path.replace(/^rules\//, "")}
-                </button>
-              ))}
-            </div>
-            {selectedRulePath && <pre className="code-block">{selectedRuleText}</pre>}
-          </div>
-        </div>
-      )}
-
-      {tab === "settings" && (
-        <div className="grid-2">
-          <div className="card">
-            <h2>
-              <Lock size={16} style={{ verticalAlign: "-2px", marginRight: 6 }} />
-              GitHub Connection &amp; Encrypted API Keys
-            </h2>
-            <p className="card-desc">
-              Your GitHub PAT stays strictly in browser <code>sessionStorage</code>. API keys below are encrypted in your
-              browser using Curve25519 sealed-box cryptography before saving to GitHub Secrets.
-            </p>
-
-            <div className="field">
-              <label>SecBox Control Repository</label>
-              <input
-                className="input"
-                value={controlPlane}
-                onChange={(e) => setControlPlane(e.target.value)}
-                placeholder="ritvikindupuri/secbox"
-              />
-            </div>
-
-            <div className="field">
-              <label>GitHub Personal Access Token (Session Only)</label>
-              <div className="row">
-                <input
-                  type={showPat ? "text" : "password"}
-                  className="input"
-                  style={{ flex: 1 }}
-                  value={token}
-                  onChange={(e) => setToken(e.target.value)}
-                  placeholder="github_pat_..."
-                />
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowPat(!showPat)}>
-                  {showPat ? <EyeOff size={15} /> : <Eye size={15} />}
-                </button>
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => void refreshAll()}>
-                  Verify
-                </button>
-              </div>
-              <span style={{ fontSize: "0.76rem", color: "var(--muted)" }}>
-                Fine-grained PAT scopes: Actions (R/W), Secrets (R/W), Variables (R/W), Contents (R/W), Workflows (R/W).
-              </span>
-            </div>
-
-            <hr style={{ border: "none", borderTop: "1px solid var(--border)", margin: "16px 0" }} />
-
-            <div className="field">
-              <div className="row" style={{ justifyContent: "space-between" }}>
-                <label>Gemini API Key (Encrypted in GitHub Secrets)</label>
-                {geminiSecretMeta ? (
-                  <span className="pill pill-green">
-                    Configured &middot; {new Date(geminiSecretMeta.updated_at).toLocaleDateString()}
-                  </span>
-                ) : (
-                  <span className="pill pill-amber">Status unknown / not set</span>
-                )}
-              </div>
-              <div className="row">
-                <input
-                  type={showGeminiKey ? "text" : "password"}
-                  className="input"
-                  style={{ flex: 1 }}
-                  value={geminiKeyInput}
-                  onChange={(e) => setGeminiKeyInput(e.target.value)}
-                  placeholder="Paste new GEMINI_API_KEY to encrypt & save..."
-                />
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => setShowGeminiKey(!showGeminiKey)}
-                >
-                  {showGeminiKey ? <EyeOff size={15} /> : <Eye size={15} />}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  disabled={saving}
-                  onClick={() => void handleSaveSecret("GEMINI_API_KEY", geminiKeyInput, setGeminiKeyInput)}
-                >
-                  Save Key
-                </button>
-              </div>
-            </div>
-
-            <div className="field">
-              <div className="row" style={{ justifyContent: "space-between" }}>
-                <label>Private Repo Read Token (Optional SECBOX_TARGET_TOKEN)</label>
-                {targetTokenMeta ? (
-                  <span className="pill pill-green">
-                    Configured &middot; {new Date(targetTokenMeta.updated_at).toLocaleDateString()}
-                  </span>
-                ) : (
-                  <span className="pill">Optional</span>
-                )}
-              </div>
-              <div className="row">
-                <input
-                  type={showTargetToken ? "text" : "password"}
-                  className="input"
-                  style={{ flex: 1 }}
-                  value={targetTokenInput}
-                  onChange={(e) => setTargetTokenInput(e.target.value)}
-                  placeholder="Optional read token for private target repos..."
-                />
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => setShowTargetToken(!showTargetToken)}
-                >
-                  {showTargetToken ? <EyeOff size={15} /> : <Eye size={15} />}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  disabled={saving}
-                  onClick={() =>
-                    void handleSaveSecret("SECBOX_TARGET_TOKEN", targetTokenInput, setTargetTokenInput)
-                  }
-                >
-                  Save Token
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div className="card">
-            <h2>
-              <Cpu size={16} style={{ verticalAlign: "-2px", marginRight: 6 }} />
-              AI Model Configuration
-            </h2>
-            <p className="card-desc">
-              Choose the primary Gemini model and automatic failover chain saved to GitHub Actions Variables.
-            </p>
-
-            <div className="field">
-              <label>Primary Model (<code>GEMINI_MODEL</code>)</label>
-              <select className="select" value={primaryModel} onChange={(e) => setPrimaryModel(e.target.value)}>
-                {MODEL_OPTIONS.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
+                <option value="">From your GitHub repos...</option>
+                {userRepos.map((r) => (
+                  <option key={r.id} value={r.full_name}>
+                    {r.full_name}
                   </option>
                 ))}
               </select>
+            )}
+            <div className="input-group">
+              <button
+                type="button"
+                className="btn btn-primary btn-xs"
+                style={{ flex: 1 }}
+                onClick={() => handleCreateSpace(newSpaceInput)}
+              >
+                Add Space
+              </button>
+              <button type="button" className="btn btn-xs" onClick={() => setAddingSpace(false)}>
+                Cancel
+              </button>
             </div>
+          </div>
+        )}
 
-            <div className="field">
-              <label>Or enter custom model ID</label>
-              <input
-                className="input"
-                value={primaryModel}
-                onChange={(e) => setPrimaryModel(e.target.value)}
-                placeholder="gemini-4-hydrogen"
-              />
-            </div>
+        <div className="rail-list">
+          {spaces.map((space) => {
+            const isSelected = view === "space" && activeSpace?.id === space.id;
+            return (
+              <div
+                key={space.id}
+                className={`rail-item ${isSelected ? "active" : ""}`}
+                onClick={() => {
+                  setActiveSpaceId(space.id);
+                  setView("space");
+                }}
+                role="button"
+                tabIndex={0}
+              >
+                <span className="rail-item-main">
+                  <FolderGit2 size={14} color={isSelected ? "#09090b" : "#71717a"} />
+                  <span className="rail-item-label">{space.label}</span>
+                </span>
+                {spaces.length > 1 && (
+                  <button
+                    type="button"
+                    className="rail-item-del"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleRemoveSpace(space.id);
+                    }}
+                    title={`Remove ${space.repo}`}
+                    aria-label={`Remove ${space.repo}`}
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
 
-            <div className="field">
-              <label>Automatic Fallback Models (comma-separated <code>GEMINI_FALLBACK_MODELS</code>)</label>
-              <input
-                className="input"
-                value={fallbackModels}
-                onChange={(e) => setFallbackModels(e.target.value)}
-                placeholder="gemini-3.8-flash,gemini-3.5-flash-lite"
-              />
-            </div>
+        <nav className="rail-nav-group">
+          <button
+            type="button"
+            className={`rail-item ${view === "schedule" ? "active" : ""}`}
+            onClick={() => setView("schedule")}
+          >
+            <span className="rail-item-main">
+              <CalendarClock size={14} color={view === "schedule" ? "#09090b" : "#71717a"} />
+              <span>Fleet &amp; Schedule</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            className={`rail-item ${view === "settings" ? "active" : ""}`}
+            onClick={() => setView("settings")}
+          >
+            <span className="rail-item-main">
+              <SlidersHorizontal size={14} color={view === "settings" ? "#09090b" : "#71717a"} />
+              <span>Settings &amp; Keys</span>
+            </span>
+          </button>
+        </nav>
 
-            <button type="button" className="btn btn-primary" onClick={() => void handleSaveModels()} disabled={saving}>
-              Save Model Config
+        <div className="rail-footer">
+          <button type="button" className="conn-status" onClick={() => setView("settings")}>
+            <span className={viewerLogin ? "dot dot-ok" : "dot dot-warn"} />
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {viewerLogin ? `@${viewerLogin}` : "Connect GitHub PAT"}
+            </span>
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => void refreshAll()}
+            disabled={syncing}
+            title="Sync runs"
+            aria-label="Sync runs"
+          >
+            <RefreshCw size={13} />
+          </button>
+        </div>
+      </aside>
+
+      <main className="canvas">
+        {banner && (
+          <div
+            className={`notice ${
+              banner.kind === "error" ? "notice-error" : banner.kind === "ok" ? "notice-ok" : "notice-info"
+            }`}
+          >
+            <span>{banner.text}</span>
+            <button type="button" className="icon-btn" onClick={() => setBanner(null)} aria-label="Dismiss">
+              <X size={13} />
             </button>
           </div>
-        </div>
-      )}
+        )}
+
+        {view === "space" && activeSpace && (
+          <>
+            <header className="page-head">
+              <div>
+                <div className="breadcrumb">spaces / {activeSpace.repo}</div>
+                <h1 className="page-title">{activeSpace.label}</h1>
+                <div className="spec-line">
+                  <span>
+                    <Shield size={12} /> Ephemeral Docker sandbox
+                  </span>
+                  <span className="mono">--network none</span>
+                  <span className="mono">--cap-drop=ALL</span>
+                  <span>Auto-destroyed on exit</span>
+                </div>
+              </div>
+              <a
+                className="btn btn-xs"
+                href={`https://github.com/${activeSpace.repo}`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                GitHub <ExternalLink size={12} />
+              </a>
+            </header>
+
+            <form className="composer" onSubmit={handleComposerSubmit}>
+              <textarea
+                className="composer-input"
+                value={sessionPrompt}
+                onChange={(e) => setSessionPrompt(e.target.value)}
+                onKeyDown={handleComposerKeyDown}
+                placeholder={`Launch an isolated sandbox session on ${activeSpace.repo}... (leave blank for full commit-history + attack-surface audit, Cmd/Ctrl+Enter to run)`}
+              />
+              <div className="composer-bar">
+                <div className="composer-controls">
+                  <label className="inline-ctrl">
+                    <span>Ref</span>
+                    <input
+                      list="space-commits"
+                      style={{ width: 118 }}
+                      value={targetRef}
+                      onChange={(e) => setTargetRef(e.target.value)}
+                      onFocus={() => {
+                        if (targetCommits.length === 0) void loadTargetCommits(activeSpace.repo);
+                      }}
+                      placeholder="HEAD"
+                    />
+                  </label>
+                  <datalist id="space-commits">
+                    {targetCommits.map((c) => (
+                      <option key={c.sha} value={c.sha}>
+                        {c.sha.slice(0, 7)} {c.commit.message.split("\n")[0]}
+                      </option>
+                    ))}
+                  </datalist>
+
+                  <label className="inline-ctrl">
+                    <span>Paths</span>
+                    <input
+                      style={{ width: 112 }}
+                      value={targetPaths}
+                      onChange={(e) => setTargetPaths(e.target.value)}
+                      placeholder="all"
+                    />
+                  </label>
+
+                  <label className="inline-ctrl">
+                    <span>Focus</span>
+                    <select value={role} onChange={(e) => setRole(e.target.value)}>
+                      <option value="auto">Auto-detect</option>
+                      <option value="red-team">Attack surface</option>
+                      <option value="cloud-sec">Cloud / IAM</option>
+                      <option value="container-sec">Containers / K8s</option>
+                      <option value="ai-sec">AI / MCP</option>
+                    </select>
+                  </label>
+
+                  <label className="inline-check">
+                    <input type="checkbox" checked={dryRun} onChange={(e) => setDryRun(e.target.checked)} />
+                    Dry run
+                  </label>
+                </div>
+
+                <button type="submit" className="btn btn-primary" disabled={saving}>
+                  <Play size={13} /> {saving ? "Provisioning..." : "New Sandbox Session"}
+                </button>
+              </div>
+            </form>
+
+            <div className="space-instructions-row">
+              <button
+                type="button"
+                className="text-toggle"
+                onClick={() => setShowInstructions((prev) => !prev)}
+              >
+                {showInstructions ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                Space instructions
+                {activeSpace.customInstructions.trim() ? " (active)" : ""}
+              </button>
+
+              {showInstructions && (
+                <div className="space-instructions-drawer">
+                  <div className="field" style={{ marginBottom: 8 }}>
+                    <label>Standing instructions sent to every session in {activeSpace.label}</label>
+                    <textarea
+                      className="textarea"
+                      rows={2}
+                      value={activeSpace.customInstructions}
+                      onChange={(e) => updateActiveSpace({ customInstructions: e.target.value })}
+                      placeholder="e.g., Check Terraform IAM policies, inspect Dockerfiles, and verify the last 10 commits."
+                    />
+                  </div>
+                  <div className="input-group">
+                    <label className="inline-ctrl">
+                      <span>Default focus</span>
+                      <select
+                        value={activeSpace.defaultRole}
+                        onChange={(e) => updateActiveSpace({ defaultRole: e.target.value })}
+                      >
+                        <option value="auto">Auto-detect</option>
+                        <option value="red-team">Attack surface</option>
+                        <option value="cloud-sec">Cloud / IAM</option>
+                        <option value="container-sec">Containers / K8s</option>
+                        <option value="ai-sec">AI / MCP</option>
+                      </select>
+                    </label>
+                    <label className="inline-ctrl">
+                      <span>Default paths</span>
+                      <input
+                        value={activeSpace.defaultPaths}
+                        onChange={(e) => updateActiveSpace({ defaultPaths: e.target.value })}
+                        placeholder="Full repo"
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <section className="panel">
+              <div className="panel-head">
+                <div className="panel-head-left">
+                  <h2 className="panel-title">Sessions ({displayedRuns.length})</h2>
+                  <div className="segmented">
+                    <button
+                      type="button"
+                      className={runScopeFilter === "space" ? "active" : ""}
+                      onClick={() => setRunScopeFilter("space")}
+                    >
+                      This Space
+                    </button>
+                    <button
+                      type="button"
+                      className={runScopeFilter === "all" ? "active" : ""}
+                      onClick={() => setRunScopeFilter("all")}
+                    >
+                      All Runs ({runs.length})
+                    </button>
+                  </div>
+                </div>
+
+                {viewerLogin && failedDisplayed > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-ghost-danger"
+                    onClick={() => void handleClearFailedRuns(displayedRuns)}
+                    disabled={saving}
+                  >
+                    <Trash2 size={12} /> Clear {failedDisplayed} failed
+                  </button>
+                )}
+              </div>
+
+              {displayedRuns.slice(0, 20).map((run) => (
+                <RunItem
+                  key={run.id}
+                  run={run}
+                  linkedSession={sessionByRunId.get(run.id)}
+                  owner={owner}
+                  repo={repo}
+                  client={client}
+                  canWrite={Boolean(viewerLogin)}
+                  onDelete={handleDeleteRun}
+                />
+              ))}
+
+              {displayedRuns.length === 0 && (
+                <div className="empty-state">
+                  {runScopeFilter === "space" && runs.length > 0
+                    ? `No sessions matched ${activeSpace.repo} yet. Launch a new session above or switch to "All Runs".`
+                    : "No workflow runs loaded yet."}
+                </div>
+              )}
+            </section>
+          </>
+        )}
+
+        {view === "schedule" && (
+          <div className="settings-stack">
+            <header className="page-head">
+              <div>
+                <div className="breadcrumb">workspace / fleet &amp; schedule</div>
+                <h1 className="page-title">Nightly Fleet &amp; Detection Rules</h1>
+              </div>
+            </header>
+
+            <section className="settings-section">
+              <h2>Nightly Fleet Repositories</h2>
+              <p className="settings-desc">
+                Saved to the <code>SECBOX_TARGET_REPOS</code> repository variable and audited automatically on schedule.
+              </p>
+
+              <div className="input-group">
+                <input
+                  className="input"
+                  value={newFleetRepo}
+                  onChange={(e) => setNewFleetRepo(e.target.value)}
+                  placeholder="ritvikindupuri/AssumeBound"
+                />
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    const norm = normalizeRepoInput(newFleetRepo);
+                    if (norm && !fleetRepos.includes(norm)) {
+                      setFleetRepos([...fleetRepos, norm]);
+                      setNewFleetRepo("");
+                    }
+                  }}
+                >
+                  Add
+                </button>
+              </div>
+
+              <div className="tag-list">
+                {fleetRepos.map((item) => (
+                  <span key={item} className="tag">
+                    {item}
+                    <button
+                      type="button"
+                      onClick={() => setFleetRepos(fleetRepos.filter((x) => x !== item))}
+                      aria-label={`Remove ${item}`}
+                    >
+                      <X size={12} />
+                    </button>
+                  </span>
+                ))}
+                {fleetRepos.length === 0 && <span className="hint">Empty list falls back to SecBox self-audit.</span>}
+              </div>
+
+              <div className="field">
+                <label>UTC Cron Schedule</label>
+                <div className="tag-list" style={{ marginTop: 2, marginBottom: 8 }}>
+                  {CRON_PRESETS.map((p) => (
+                    <button
+                      key={p.cron}
+                      type="button"
+                      className={`btn btn-xs ${cronInput === p.cron ? "btn-primary" : ""}`}
+                      onClick={() => setCronInput(p.cron)}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  className="input mono"
+                  style={{ maxWidth: 260 }}
+                  value={cronInput}
+                  onChange={(e) => setCronInput(e.target.value)}
+                  placeholder="30 1 * * *"
+                />
+              </div>
+
+              <button type="button" className="btn btn-primary" onClick={() => void handleSaveFleetAndCron()} disabled={saving}>
+                Save Fleet &amp; Schedule
+              </button>
+            </section>
+
+            <section className="settings-section">
+              <div className="field-row" style={{ marginBottom: 6 }}>
+                <h2>Detection Rules &amp; Cyber Range</h2>
+                <button type="button" className="btn btn-xs" onClick={() => void handleRunRange()} disabled={saving}>
+                  Run Self-Test
+                </button>
+              </div>
+              <p className="settings-desc">
+                Shared Checkov, Semgrep, Falco, and YARA rules mounted read-only into every session container.
+              </p>
+
+              <div className="tag-list">
+                {ruleFiles.map((f) => (
+                  <button
+                    key={f.path}
+                    type="button"
+                    className={`btn btn-xs mono ${selectedRulePath === f.path ? "btn-primary" : ""}`}
+                    onClick={() => void inspectRuleFile(f)}
+                  >
+                    {f.path.replace(/^rules\//, "")}
+                  </button>
+                ))}
+              </div>
+              {selectedRulePath && <pre className="code-view">{selectedRuleText}</pre>}
+            </section>
+          </div>
+        )}
+
+        {view === "settings" && (
+          <div className="settings-stack">
+            <header className="page-head">
+              <div>
+                <div className="breadcrumb">workspace / settings &amp; keys</div>
+                <h1 className="page-title">Settings &amp; Encrypted Keys</h1>
+              </div>
+            </header>
+
+            <section className="settings-section">
+              <h2>GitHub Connection</h2>
+              <p className="settings-desc">
+                Your Personal Access Token is stored only in browser <code>sessionStorage</code> for this tab.
+              </p>
+
+              <div className="field">
+                <label>SecBox Control Repository</label>
+                <input
+                  className="input mono"
+                  value={controlPlane}
+                  onChange={(e) => setControlPlane(e.target.value)}
+                  placeholder="ritvikindupuri/secbox"
+                />
+              </div>
+
+              <div className="field">
+                <label>Fine-grained PAT</label>
+                <div className="input-group">
+                  <input
+                    type={showPat ? "text" : "password"}
+                    className="input mono"
+                    value={token}
+                    onChange={(e) => setToken(e.target.value)}
+                    placeholder="github_pat_..."
+                  />
+                  <button type="button" className="btn" onClick={() => setShowPat(!showPat)} aria-label="Toggle token">
+                    {showPat ? <EyeOff size={14} /> : <Eye size={14} />}
+                  </button>
+                  <button type="button" className="btn btn-primary" onClick={() => void refreshAll()}>
+                    <KeyRound size={13} /> Verify
+                  </button>
+                </div>
+                <span className="hint">
+                  Required scopes: Actions (R/W), Secrets (R/W), Variables (R/W), Contents (R/W), Workflows (R/W).
+                </span>
+              </div>
+            </section>
+
+            <section className="settings-section">
+              <h2>Encrypted GitHub Actions Secrets</h2>
+              <p className="settings-desc">
+                Values are sealed client-side in your browser using Curve25519 + Blake2b against GitHub&apos;s repository public key.
+              </p>
+
+              <div className="field">
+                <div className="field-row">
+                  <label>Gemini API Key (<code>GEMINI_API_KEY</code>)</label>
+                  <span className="hint mono">
+                    {geminiSecretMeta
+                      ? `Updated ${new Date(geminiSecretMeta.updated_at).toLocaleDateString()}`
+                      : "Unverified"}
+                  </span>
+                </div>
+                <div className="input-group">
+                  <input
+                    type={showGeminiKey ? "text" : "password"}
+                    className="input mono"
+                    value={geminiKeyInput}
+                    onChange={(e) => setGeminiKeyInput(e.target.value)}
+                    placeholder="Paste GEMINI_API_KEY to encrypt and save..."
+                  />
+                  <button type="button" className="btn" onClick={() => setShowGeminiKey(!showGeminiKey)}>
+                    {showGeminiKey ? <EyeOff size={14} /> : <Eye size={14} />}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={saving}
+                    onClick={() => void handleSaveSecret("GEMINI_API_KEY", geminiKeyInput, setGeminiKeyInput)}
+                  >
+                    Encrypt &amp; Save
+                  </button>
+                </div>
+              </div>
+
+              <div className="field">
+                <div className="field-row">
+                  <label>Private Repo Token (optional <code>SECBOX_TARGET_TOKEN</code>)</label>
+                  <span className="hint mono">
+                    {targetTokenMeta
+                      ? `Updated ${new Date(targetTokenMeta.updated_at).toLocaleDateString()}`
+                      : "Optional"}
+                  </span>
+                </div>
+                <div className="input-group">
+                  <input
+                    type={showTargetToken ? "text" : "password"}
+                    className="input mono"
+                    value={targetTokenInput}
+                    onChange={(e) => setTargetTokenInput(e.target.value)}
+                    placeholder="Optional read token for private target repos..."
+                  />
+                  <button type="button" className="btn" onClick={() => setShowTargetToken(!showTargetToken)}>
+                    {showTargetToken ? <EyeOff size={14} /> : <Eye size={14} />}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={saving}
+                    onClick={() =>
+                      void handleSaveSecret("SECBOX_TARGET_TOKEN", targetTokenInput, setTargetTokenInput)
+                    }
+                  >
+                    Encrypt &amp; Save
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            <section className="settings-section">
+              <h2>AI Model &amp; Failover Chain</h2>
+              <p className="settings-desc">
+                Stored in GitHub Actions Variables (<code>GEMINI_MODEL</code> and <code>GEMINI_FALLBACK_MODELS</code>).
+              </p>
+
+              <div className="field">
+                <label>Primary Model</label>
+                <div className="input-group">
+                  <select
+                    className="select mono"
+                    style={{ maxWidth: 260 }}
+                    value={MODEL_OPTIONS.includes(primaryModel) ? primaryModel : "__custom"}
+                    onChange={(e) => {
+                      if (e.target.value !== "__custom") setPrimaryModel(e.target.value);
+                    }}
+                  >
+                    {MODEL_OPTIONS.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                    <option value="__custom">Custom ID</option>
+                  </select>
+                  <input
+                    className="input mono"
+                    value={primaryModel}
+                    onChange={(e) => setPrimaryModel(e.target.value)}
+                    placeholder="gemini-4-hydrogen"
+                  />
+                </div>
+              </div>
+
+              <div className="field">
+                <label>Fallback Models (comma-separated)</label>
+                <input
+                  className="input mono"
+                  value={fallbackModels}
+                  onChange={(e) => setFallbackModels(e.target.value)}
+                  placeholder="gemini-3.8-flash,gemini-3.5-flash-lite"
+                />
+              </div>
+
+              <button type="button" className="btn btn-primary" onClick={() => void handleSaveModels()} disabled={saving}>
+                Save Model Config
+              </button>
+            </section>
+          </div>
+        )}
+      </main>
     </div>
   );
 }

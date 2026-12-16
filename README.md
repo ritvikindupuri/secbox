@@ -115,11 +115,12 @@ No local servers, VPNs, or ChatGPT integrations are required to run SecBox.
 3. **Set your nightly fleet repositories (optional):**
    Under **Settings → Secrets and variables → Actions → Variables**, add **`SECBOX_TARGET_REPOS`** with comma-separated repositories (for example, `ritvikindupuri/AssumeBound,ritvikindupuri/my-checkov-policies@master`), or commit `agents/targets.yaml` (from `agents/targets.example.yaml`).
 
-4. **Open or Deploy the React Control Console (GitHub Pages or Local):**
+4. **Open or Deploy the React Space Console (GitHub Pages or Local):**
    * **Live Web UI (GitHub Pages):** Open **`https://ritvikindupuri.github.io/secbox/`** (or enable **Settings → Pages → Source: GitHub Actions** on your fork so pushes touching `ui/` deploy via [`.github/workflows/deploy-ui.yml`](.github/workflows/deploy-ui.yml)).
-   * **3 Simple Tabs:**
-     * **Scan:** Paste a target `owner/repo`, launch an audit, inspect live/past jobs, and delete individual completed runs or bulk-clear failed runs.
-     * **Schedule & Fleet:** Manage `SECBOX_TARGET_REPOS`, pick or customize the UTC cron schedule, and launch Cyber Range rule self-tests.
+   * **Space-Scoped Ephemeral Sandboxes:**
+     * **Spaces Sidebar:** Group target repositories (`owner/repo`) into dedicated Spaces with saved default paths, focus lenses, and persistent custom instructions.
+     * **Ephemeral Session Launcher:** Each launch generates a unique `sbx-*` session ID, provisions an isolated workspace (`${{ runner.temp }}/spaces/<session_id>/`), executes scanners in `--network none --cap-drop=ALL` Docker containers, tracks the 4-stage lifecycle (`Provision -> Offline Scan -> Agent Verify -> Teardown`), and allows deleting individual completed runs or bulk-clearing failed runs.
+     * **Fleet & Schedule:** Manage `SECBOX_TARGET_REPOS`, customize the UTC cron schedule, inspect rules, and launch Cyber Range self-tests.
      * **Settings & Keys:** Enter a session-scoped GitHub PAT, configure `GEMINI_MODEL` and `GEMINI_FALLBACK_MODELS` repository variables, and encrypt `GEMINI_API_KEY` or `SECBOX_TARGET_TOKEN` in your browser (Curve25519 + Blake2b sealed box via `tweetnacl` + `blakejs`) straight into GitHub Actions Secrets.
    * **Local Dev Server:**
 
@@ -212,7 +213,7 @@ Reply with "SecBox Dot online" and keep answers concise.
 ## Technical Documentation
 
 * **[Technical Documentation](docs/TECHNICAL_DOCUMENTATION.md):** Sandbox flags, Gitleaks `--redact`, Before/After verdicts, custom rule packs, schemas, and CLI reference.
-* **[React Control Console](ui/src/App.tsx):** Client-side React + Vite 3-tab dashboard (`Scan`, `Schedule & Fleet`, `Settings & Keys`) with run deletion and browser-encrypted GitHub Secrets setup (`https://ritvikindupuri.github.io/secbox/`).
+* **[React Space Console](ui/src/App.tsx):** Client-side React + Vite Space workspace (`Spaces`, `Fleet & Schedule`, `Settings & Keys`) with ephemeral `sbx-*` sandbox sessions, run deletion, and browser-encrypted GitHub Secrets setup (`https://ritvikindupuri.github.io/secbox/`).
 * **[Reusable Action](action.yml):** Composite GitHub Action underlying PR checks (`uses: ritvikindupuri/secbox@main`).
 * **[Optional Agent OpenAPI Schema](docs/chatgpt-dot-openapi.yaml):** OpenAPI 3.1.0 spec for ChatGPT Custom GPT orchestration.
 
