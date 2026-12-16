@@ -60,7 +60,7 @@ All rules in `rules/` are **shared across both pipelines**: tested against simul
 1. **Pinned Target Audit, Fleet Sweep & PR Gate (`.github/workflows/cyber-audit.yml`):**
    - Triggers on `workflow_dispatch` (1-input `repo` accepting `owner/repo` or URL, optional `target_ref`, `target_paths`, `role=auto`, `dry_run`, `task_prompt`), nightly `schedule` (`30 1 * * *` / `01:30 UTC`), and `pull_request`.
    - Runs `runner/plan_targets.py` in a `plan` job to build the execution matrix across `SECBOX_TARGET_REPOS` / `agents/targets.yaml`, trusted open `secbox-task` GitHub Issues, or fallback self-audit paths (never `labs/vulnerable-stack/`).
-   - Checks out external `repo` cleanly into `${{ runner.temp }}/target-workspace` with git history, detects tech stacks (`detect_repo_profile()`), writes `reports/recent-commits.txt`, runs `runner/static_scan.py` (Checkov, Trivy, Bandit, offline Semgrep, redacted Gitleaks commit scan) inside `--network none` `cyber-toolbox`, then invokes `runner/overnight_runner.py`.
+   - Checks out external `repo` cleanly into `${{ runner.temp }}/target-workspace` with git history, detects tech stacks (`detect_repo_profile()`), writes `reports/recent-commits.txt`, runs `runner/static_scan.py` (Checkov, Trivy, Bandit, offline Semgrep, redacted Gitleaks commit scan) inside `--network none` `cyber-toolbox`, then invokes `runner/overnight_runner.py` using `GEMINI_API_KEY`, `GEMINI_MODEL`, and `GEMINI_FALLBACK_MODELS` (defaulting to `gemini-3.8-flash,gemini-3.5-flash-lite`).
    - Submits per-job `reports/latest.sarif` (`category: secbox-<job_id>`) and uploads `cyber-audit-reports-<job_id>` artifacts.
 2. **6-Agent Cyber Range Regression (`.github/workflows/cyber-range.yml`):**
    - Triggers on `pull_request` modifying `rules/**` or `labs/**`, nightly `schedule` (`0 2 * * *`), and `workflow_dispatch` (`domain`, `mode`).
@@ -128,7 +128,7 @@ python3 runner/cyber_range.py --domain all --mode deterministic-only
 
 ## 6. Repository File Reference
 
-* `ui/`: Client-side React + TypeScript + Vite DevSecOps Control Console (`GitHubClient`, 1-input launcher, fleet/schedule editor, Cyber Range & rule browser, live runs/SARIF viewer).
+* `ui/`: Client-side React + TypeScript + Vite 3-tab DevSecOps Control Console (`Scan`, `Schedule & Fleet`, `Settings & Keys`) with 1-input launcher, individual/bulk run deletion, fleet/schedule editor, Cyber Range & rule browser, live runs/SARIF viewer, `GEMINI_MODEL` / `GEMINI_FALLBACK_MODELS` configuration, and Curve25519 + Blake2b browser-encrypted GitHub Secrets setup (`tweetnacl` + `blakejs`).
 * `.github/workflows/deploy-ui.yml`: Builds, tests, and deploys `ui/dist` to GitHub Pages.
 * `action.yml`: Reusable GitHub Composite Action for PR/CI offline sandbox scanning.
 * `agents/targets.example.yaml`: Example company fleet repository list for nightly scheduled sweeps (`01:30 UTC`).

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronDown, ChevronRight, ExternalLink, Package } from "lucide-react";
+import { ChevronDown, ChevronRight, ExternalLink, Package, Trash2 } from "lucide-react";
 import { GitHubClient, WorkflowArtifact, WorkflowJob, WorkflowRun } from "../lib/github";
 import { formatDuration } from "../lib/helpers";
 
@@ -8,6 +8,8 @@ interface RunItemProps {
   owner: string;
   repo: string;
   client: GitHubClient;
+  canWrite: boolean;
+  onDelete: (runId: number) => Promise<void>;
 }
 
 export function statusPillClass(status: string, conclusion: string | null): string {
@@ -17,9 +19,10 @@ export function statusPillClass(status: string, conclusion: string | null): stri
   return "pill pill-red";
 }
 
-export function RunItem({ run, owner, repo, client }: RunItemProps) {
+export function RunItem({ run, owner, repo, client, canWrite, onDelete }: RunItemProps) {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [jobs, setJobs] = useState<WorkflowJob[]>([]);
   const [artifacts, setArtifacts] = useState<WorkflowArtifact[]>([]);
   const [err, setErr] = useState("");
@@ -44,6 +47,15 @@ export function RunItem({ run, owner, repo, client }: RunItemProps) {
     }
   }
 
+  async function handleDelete() {
+    setDeleting(true);
+    try {
+      await onDelete(run.id);
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   const label = run.status === "completed" ? run.conclusion || "completed" : run.status;
 
   return (
@@ -65,14 +77,26 @@ export function RunItem({ run, owner, repo, client }: RunItemProps) {
         <div className="row">
           <span className={statusPillClass(run.status, run.conclusion)}>{label}</span>
           <a className="btn btn-secondary btn-sm" href={run.html_url} target="_blank" rel="noreferrer">
-            GitHub <ExternalLink size={13} />
+            View <ExternalLink size={13} />
           </a>
+          {canWrite && run.status === "completed" && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => void handleDelete()}
+              disabled={deleting}
+              title="Delete workflow run"
+              aria-label={`Delete run #${run.run_number}`}
+            >
+              <Trash2 size={13} color="#ef4444" />
+            </button>
+          )}
         </div>
       </div>
 
       {open && (
         <div style={{ marginTop: 12 }}>
-          {loading && <div className="banner banner-info">Loading job steps and artifacts...</div>}
+          {loading && <div className="banner banner-info">Loading steps and reports...</div>}
           {err && <div className="banner banner-error">{err}</div>}
           {artifacts.length > 0 && (
             <div className="row" style={{ marginBottom: 10 }}>

@@ -1,26 +1,30 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Activity,
   CalendarClock,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Cpu,
+  Eye,
+  EyeOff,
   FileCode2,
   GitBranch,
   KeyRound,
+  Lock,
   Play,
   Plus,
   RefreshCw,
+  Settings,
   Shield,
-  ShieldAlert,
   Sparkles,
   Trash2,
 } from "lucide-react";
 import {
-  CodeScanningAlert,
   GitHubClient,
-  GitHubIssue,
   GitHubRepo,
   RepoCommit,
   RepoContentItem,
+  RepoSecretMeta,
   WorkflowRun,
 } from "./lib/github";
 import {
@@ -29,58 +33,67 @@ import {
   parseTargetReposVar,
   updateCronInWorkflowYaml,
 } from "./lib/helpers";
-import { RunItem, statusPillClass } from "./components/RunItem";
+import { RunItem } from "./components/RunItem";
 
-type TabId = "audit" | "fleet" | "range" | "runs";
+type TabId = "scan" | "schedule" | "settings";
+
+const MODEL_OPTIONS = [
+  "gemini-4-hydrogen",
+  "gemini-3.8-flash",
+  "gemini-3.5-flash-lite",
+];
+
+const CRON_PRESETS = [
+  { label: "Nightly · 8:30 PM EST", cron: "30 1 * * *" },
+  { label: "Weekdays · 10:00 PM EST", cron: "0 3 * * 1-5" },
+  { label: "Daily · 1:00 AM EST", cron: "0 6 * * *" },
+];
 
 const RULE_FOLDERS = ["rules/semgrep", "rules/checkov", "rules/falco", "rules/yara"];
-const CRON_PRESETS = [
-  { label: "Nightly 01:30 UTC (8:30 PM EST)", cron: "30 1 * * *" },
-  { label: "Weekdays 03:00 UTC (10:00 PM EST)", cron: "0 3 * * 1-5" },
-  { label: "Daily 06:00 UTC (1:00 AM EST)", cron: "0 6 * * *" },
-];
 
 export default function App() {
   const [controlPlane, setControlPlane] = useState(
     () => localStorage.getItem("secbox_control_plane") || "ritvikindupuri/secbox"
   );
   const [token, setToken] = useState(() => sessionStorage.getItem("secbox_pat") || "");
+  const [showPat, setShowPat] = useState(false);
   const [viewerLogin, setViewerLogin] = useState("");
-  const [tab, setTab] = useState<TabId>("audit");
+  const [tab, setTab] = useState<TabId>("scan");
 
   const [banner, setBanner] = useState<{ kind: "ok" | "error" | "info"; text: string } | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [saving, setSaving] = useState(false);
 
-  // Audit Launcher state
+  // Tab 1: Simple 1-Input Scan + Recent Runs
   const [targetInput, setTargetInput] = useState("ritvikindupuri/my-checkov-policies");
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [targetRef, setTargetRef] = useState("");
   const [targetPaths, setTargetPaths] = useState("");
   const [role, setRole] = useState("auto");
   const [dryRun, setDryRun] = useState(false);
-  const [taskPrompt, setTaskPrompt] = useState("");
   const [userRepos, setUserRepos] = useState<GitHubRepo[]>([]);
   const [targetCommits, setTargetCommits] = useState<RepoCommit[]>([]);
+  const [runs, setRuns] = useState<WorkflowRun[]>([]);
 
-  // Fleet & Schedule state
+  // Tab 2: Fleet, Cron & Cyber Range
   const [fleetRepos, setFleetRepos] = useState<string[]>([]);
   const [newFleetRepo, setNewFleetRepo] = useState("");
   const [cronInput, setCronInput] = useState("30 1 * * *");
   const [workflowSha, setWorkflowSha] = useState("");
   const [workflowText, setWorkflowText] = useState("");
-  const [issues, setIssues] = useState<GitHubIssue[]>([]);
-  const [issueTitle, setIssueTitle] = useState("");
-  const [issueBody, setIssueBody] = useState("");
-
-  // Cyber Range & Rules state
-  const [rangeDomain, setRangeDomain] = useState("all");
-  const [rangeMode, setRangeMode] = useState("deterministic-only");
   const [ruleFiles, setRuleFiles] = useState<RepoContentItem[]>([]);
   const [selectedRulePath, setSelectedRulePath] = useState("");
   const [selectedRuleText, setSelectedRuleText] = useState("");
 
-  // Runs & SARIF Alerts state
-  const [runs, setRuns] = useState<WorkflowRun[]>([]);
-  const [alerts, setAlerts] = useState<CodeScanningAlert[]>([]);
+  // Tab 3: Secure Keys & AI Model Config
+  const [geminiKeyInput, setGeminiKeyInput] = useState("");
+  const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [targetTokenInput, setTargetTokenInput] = useState("");
+  const [showTargetToken, setShowTargetToken] = useState(false);
+  const [geminiSecretMeta, setGeminiSecretMeta] = useState<RepoSecretMeta | null>(null);
+  const [targetTokenMeta, setTargetTokenMeta] = useState<RepoSecretMeta | null>(null);
+  const [primaryModel, setPrimaryModel] = useState("gemini-4-hydrogen");
+  const [fallbackModels, setFallbackModels] = useState("gemini-3.8-flash,gemini-3.5-flash-lite");
 
   const [owner, repo] = useMemo(() => {
     const slug = normalizeRepoInput(controlPlane);
@@ -91,37 +104,39 @@ export default function App() {
   const client = useMemo(() => new GitHubClient(token), [token]);
 
   const refreshAll = useCallback(async () => {
-    setBusy(true);
+    setSyncing(true);
     try {
-      const [runsData, alertsData, issuesData] = await Promise.all([
-        client.listRuns(owner, repo, 20),
-        client.listCodeScanningAlerts(owner, repo),
-        client.listTaskIssues(owner, repo).catch(() => [] as GitHubIssue[]),
-      ]);
+      const runsData = await client.listRuns(owner, repo, 20).catch(() => [] as WorkflowRun[]);
       setRuns(runsData);
-      setAlerts(alertsData);
-      setIssues(issuesData);
 
       if (token.trim()) {
         try {
-          const [viewer, repos, varVal, wf] = await Promise.all([
+          const [viewer, repos, fleetVal, modelVal, fbVal, wf, gkMeta, ttMeta] = await Promise.all([
             client.getViewer(),
             client.listUserRepos(),
             client.getVariable(owner, repo, "SECBOX_TARGET_REPOS"),
+            client.getVariable(owner, repo, "GEMINI_MODEL"),
+            client.getVariable(owner, repo, "GEMINI_FALLBACK_MODELS"),
             client.getFile(owner, repo, ".github/workflows/cyber-audit.yml"),
+            client.getSecretMeta(owner, repo, "GEMINI_API_KEY"),
+            client.getSecretMeta(owner, repo, "SECBOX_TARGET_TOKEN"),
           ]);
           setViewerLogin(viewer.login);
           setUserRepos(repos);
-          setFleetRepos(parseTargetReposVar(varVal || ""));
+          setFleetRepos(parseTargetReposVar(fleetVal || ""));
+          if (modelVal) setPrimaryModel(modelVal);
+          if (fbVal) setFallbackModels(fbVal);
           setWorkflowSha(wf.sha);
           setWorkflowText(wf.text);
           const currentCron = extractCronFromWorkflowYaml(wf.text);
           if (currentCron) setCronInput(currentCron);
+          setGeminiSecretMeta(gkMeta);
+          setTargetTokenMeta(ttMeta);
         } catch (authErr) {
           setViewerLogin("");
           setBanner({
             kind: "info",
-            text: `Connected read-only; full write controls require a valid PAT (${
+            text: `Read-only mode: verify your GitHub PAT in Settings & Keys (${
               authErr instanceof Error ? authErr.message : "check token"
             }).`,
           });
@@ -129,15 +144,8 @@ export default function App() {
       } else {
         setViewerLogin("");
       }
-
-      const dirLists = await Promise.all(
-        RULE_FOLDERS.map((folder) => client.listDirectory(owner, repo, folder).catch(() => []))
-      );
-      setRuleFiles(dirLists.flat().filter((item) => item.type === "file"));
-    } catch (e) {
-      setBanner({ kind: "error", text: e instanceof Error ? e.message : "Failed to query GitHub" });
     } finally {
-      setBusy(false);
+      setSyncing(false);
     }
   }, [client, owner, repo, token]);
 
@@ -153,7 +161,15 @@ export default function App() {
     void refreshAll();
   }, [refreshAll]);
 
-  // Auto-poll every 6s when any workflow run is queued or in_progress
+  // Lazy-load Detection-as-Code rule list when opening Schedule & Fleet tab
+  useEffect(() => {
+    if (tab !== "schedule" || ruleFiles.length > 0) return;
+    void Promise.all(
+      RULE_FOLDERS.map((folder) => client.listDirectory(owner, repo, folder).catch(() => []))
+    ).then((lists) => setRuleFiles(lists.flat().filter((item) => item.type === "file")));
+  }, [tab, ruleFiles.length, client, owner, repo]);
+
+  // Poll every 6s while any run is active
   useEffect(() => {
     const active = runs.some((r) => r.status !== "completed");
     if (!active) return;
@@ -168,123 +184,170 @@ export default function App() {
     const [tOwner, tRepo] = slug.split("/");
     if (!tOwner || !tRepo) return;
     try {
-      const commits = await client.listCommits(tOwner, tRepo);
-      setTargetCommits(commits);
+      setTargetCommits(await client.listCommits(tOwner, tRepo));
     } catch {
       setTargetCommits([]);
     }
   }
 
-  async function handleLaunchAudit(e: FormEvent) {
+  async function handleStartScan(e: FormEvent) {
     e.preventDefault();
     if (!token.trim()) {
-      setBanner({ kind: "error", text: "Add a GitHub PAT with Actions write permission to launch workflows." });
+      setTab("settings");
+      setBanner({ kind: "error", text: "Paste your GitHub PAT in Settings & Keys first to start scans." });
       return;
     }
-    setBusy(true);
+    const slug = normalizeRepoInput(targetInput);
+    if (!slug) {
+      setBanner({ kind: "error", text: "Enter a GitHub repository URL or owner/repo first." });
+      return;
+    }
+    setSaving(true);
     setBanner(null);
     try {
-      const slug = normalizeRepoInput(targetInput);
       await client.dispatchWorkflow(owner, repo, "cyber-audit.yml", "main", {
         repo: slug,
         target_ref: targetRef.trim(),
         target_paths: targetPaths.trim(),
         role,
         dry_run: dryRun ? "true" : "false",
-        task_prompt: taskPrompt.trim(),
       });
-      setBanner({
-        kind: "ok",
-        text: `Audit queued for ${slug || `${owner}/${repo}`} (role=${role}). Live run polling enabled.`,
-      });
+      setBanner({ kind: "ok", text: `Scan started for ${slug}. Live status updates every 6 seconds.` });
       setTimeout(() => void refreshAll(), 2200);
     } catch (e2) {
-      setBanner({ kind: "error", text: e2 instanceof Error ? e2.message : "Dispatch failed" });
+      setBanner({ kind: "error", text: e2 instanceof Error ? e2.message : "Could not start scan" });
     } finally {
-      setBusy(false);
+      setSaving(false);
     }
   }
 
-  async function handleSaveFleet() {
+  async function handleDeleteRun(runId: number) {
+    setBanner(null);
+    try {
+      await client.deleteRun(owner, repo, runId);
+      setRuns((prev) => prev.filter((r) => r.id !== runId));
+      setBanner({ kind: "ok", text: `Deleted run #${runId}.` });
+    } catch (e) {
+      setBanner({ kind: "error", text: e instanceof Error ? e.message : "Could not delete run" });
+    }
+  }
+
+  async function handleClearFailedRuns() {
+    const failed = runs.filter((r) => r.status === "completed" && r.conclusion === "failure");
+    if (failed.length === 0) return;
+    setSaving(true);
+    setBanner(null);
+    try {
+      for (const r of failed) {
+        await client.deleteRun(owner, repo, r.id);
+      }
+      setRuns((prev) => prev.filter((r) => !(r.status === "completed" && r.conclusion === "failure")));
+      setBanner({ kind: "ok", text: `Deleted ${failed.length} failed workflow run(s).` });
+    } catch (e) {
+      setBanner({ kind: "error", text: e instanceof Error ? e.message : "Failed to clear runs" });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleSaveFleetAndCron() {
     if (!token.trim()) {
-      setBanner({ kind: "error", text: "GitHub PAT with Variables (Read & write) is required." });
+      setBanner({ kind: "error", text: "Add your GitHub PAT in Settings & Keys first." });
       return;
     }
-    setBusy(true);
+    setSaving(true);
     setBanner(null);
     try {
       await client.saveVariable(owner, repo, "SECBOX_TARGET_REPOS", fleetRepos.join(","));
-      setBanner({ kind: "ok", text: `Saved SECBOX_TARGET_REPOS (${fleetRepos.length} target repos).` });
-    } catch (e) {
-      setBanner({ kind: "error", text: e instanceof Error ? e.message : "Failed to save variable" });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleSaveCron() {
-    if (!token.trim()) {
-      setBanner({ kind: "error", text: "GitHub PAT with Contents & Workflows (Read & write) is required." });
-      return;
-    }
-    setBusy(true);
-    setBanner(null);
-    try {
-      const latest = workflowText ? { text: workflowText, sha: workflowSha } : await client.getFile(owner, repo, ".github/workflows/cyber-audit.yml");
-      const updatedYaml = updateCronInWorkflowYaml(latest.text, cronInput);
-      await client.updateFile(
-        owner,
-        repo,
-        ".github/workflows/cyber-audit.yml",
-        updatedYaml,
-        `chore(schedule): update nightly audit cron to ${cronInput}`,
-        latest.sha
-      );
-      setBanner({ kind: "ok", text: `Updated nightly schedule to "${cronInput}" in cyber-audit.yml.` });
+      const latest = workflowText
+        ? { text: workflowText, sha: workflowSha }
+        : await client.getFile(owner, repo, ".github/workflows/cyber-audit.yml");
+      if (extractCronFromWorkflowYaml(latest.text) !== cronInput.trim()) {
+        const updatedYaml = updateCronInWorkflowYaml(latest.text, cronInput);
+        await client.updateFile(
+          owner,
+          repo,
+          ".github/workflows/cyber-audit.yml",
+          updatedYaml,
+          `chore(schedule): set nightly scan cron to ${cronInput}`,
+          latest.sha
+        );
+      }
+      setBanner({ kind: "ok", text: `Saved nightly fleet (${fleetRepos.length} repos) & schedule (${cronInput}).` });
       await refreshAll();
     } catch (e) {
-      setBanner({ kind: "error", text: e instanceof Error ? e.message : "Failed to update cron schedule" });
+      setBanner({ kind: "error", text: e instanceof Error ? e.message : "Failed to save schedule & fleet" });
     } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleCreateIssue(e: FormEvent) {
-    e.preventDefault();
-    if (!issueTitle.trim()) return;
-    setBusy(true);
-    setBanner(null);
-    try {
-      await client.createTaskIssue(owner, repo, issueTitle.trim(), issueBody.trim());
-      setIssueTitle("");
-      setIssueBody("");
-      setBanner({ kind: "ok", text: "Queued secbox-task GitHub Issue for the next scheduled sweep." });
-      await refreshAll();
-    } catch (e2) {
-      setBanner({ kind: "error", text: e2 instanceof Error ? e2.message : "Could not create Issue" });
-    } finally {
-      setBusy(false);
+      setSaving(false);
     }
   }
 
   async function handleRunRange() {
     if (!token.trim()) {
-      setBanner({ kind: "error", text: "Add a GitHub PAT with Actions write permission to run Cyber Range drills." });
+      setTab("settings");
+      setBanner({ kind: "error", text: "Add your GitHub PAT in Settings & Keys first." });
       return;
     }
-    setBusy(true);
+    setSaving(true);
     setBanner(null);
     try {
       await client.dispatchWorkflow(owner, repo, "cyber-range.yml", "main", {
-        domain: rangeDomain,
-        mode: rangeMode,
+        domain: "all",
+        mode: "deterministic-only",
       });
-      setBanner({ kind: "ok", text: `Cyber Range drill queued (${rangeDomain}, ${rangeMode}).` });
+      setBanner({ kind: "ok", text: "Detection self-test started (cyber-range.yml)." });
       setTimeout(() => void refreshAll(), 2200);
     } catch (e) {
-      setBanner({ kind: "error", text: e instanceof Error ? e.message : "Cyber Range dispatch failed" });
+      setBanner({ kind: "error", text: e instanceof Error ? e.message : "Failed to start self-test" });
     } finally {
-      setBusy(false);
+      setSaving(false);
+    }
+  }
+
+  async function handleSaveSecret(name: string, plaintext: string, clearFn: (v: string) => void) {
+    if (!token.trim()) {
+      setBanner({ kind: "error", text: "Enter your GitHub PAT above first (requires Secrets: Read & write)." });
+      return;
+    }
+    if (!plaintext.trim()) {
+      setBanner({ kind: "error", text: `Paste a value for ${name} before saving.` });
+      return;
+    }
+    setSaving(true);
+    setBanner(null);
+    try {
+      await client.saveEncryptedSecret(owner, repo, name, plaintext.trim());
+      clearFn("");
+      setBanner({
+        kind: "ok",
+        text: `Encrypted ${name} in browser and saved securely to GitHub Actions Secrets.`,
+      });
+      await refreshAll();
+    } catch (e) {
+      setBanner({ kind: "error", text: e instanceof Error ? e.message : `Failed to save ${name}` });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleSaveModels() {
+    if (!token.trim()) {
+      setBanner({ kind: "error", text: "Enter your GitHub PAT above first (requires Variables: Read & write)." });
+      return;
+    }
+    setSaving(true);
+    setBanner(null);
+    try {
+      await client.saveVariable(owner, repo, "GEMINI_MODEL", primaryModel.trim());
+      await client.saveVariable(owner, repo, "GEMINI_FALLBACK_MODELS", fallbackModels.trim());
+      setBanner({
+        kind: "ok",
+        text: `Saved AI models: primary=${primaryModel.trim()}, fallbacks=${fallbackModels.trim()}.`,
+      });
+    } catch (e) {
+      setBanner({ kind: "error", text: e instanceof Error ? e.message : "Failed to save model variables" });
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -299,8 +362,7 @@ export default function App() {
     }
   }
 
-  const auditRuns = runs.filter((r) => r.path.includes("cyber-audit.yml"));
-  const rangeRuns = runs.filter((r) => r.path.includes("cyber-range.yml"));
+  const failedCount = runs.filter((r) => r.status === "completed" && r.conclusion === "failure").length;
 
   return (
     <div className="app-shell">
@@ -308,56 +370,36 @@ export default function App() {
         <div className="brand">
           <img src="./logo.png" alt="SecBox Logo" />
           <div>
-            <h1 className="brand-title">SecBox Control Console</h1>
-            <p className="brand-sub">
-              1-Input Repo &amp; Commit Audits &middot; Air-Gapped Sandboxes &middot; Detection-as-Code
-            </p>
+            <h1 className="brand-title">SecBox</h1>
+            <p className="brand-sub">Simple GitHub Repo &amp; Commit Security Scanner</p>
           </div>
         </div>
 
         <div className="conn-bar">
-          <input
-            className="input input-sm"
-            value={controlPlane}
-            onChange={(e) => setControlPlane(e.target.value)}
-            placeholder="owner/secbox"
-            aria-label="SecBox control repository"
-          />
-          <input
-            type="password"
-            className="input input-sm"
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-            placeholder="GitHub PAT (session only)"
-            aria-label="GitHub Personal Access Token"
-          />
-          <button type="button" className="btn btn-secondary" onClick={() => void refreshAll()} disabled={busy}>
-            <RefreshCw size={15} /> Sync
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => void refreshAll()} disabled={syncing}>
+            <RefreshCw size={14} /> {syncing ? "Syncing..." : "Refresh"}
           </button>
-          {viewerLogin ? (
-            <span className="pill pill-green">
-              <CheckCircle2 size={13} /> @{viewerLogin}
-            </span>
-          ) : (
-            <span className="pill">
-              <KeyRound size={13} /> Public Read-Only
-            </span>
-          )}
+          <button
+            type="button"
+            className={viewerLogin ? "pill pill-green" : "pill pill-amber"}
+            style={{ cursor: "pointer" }}
+            onClick={() => setTab("settings")}
+          >
+            {viewerLogin ? <CheckCircle2 size={13} /> : <KeyRound size={13} />}
+            {viewerLogin ? `Connected: @${viewerLogin}` : "Connect GitHub PAT"}
+          </button>
         </div>
       </header>
 
       <nav className="tabs">
-        <button className={`tab-btn ${tab === "audit" ? "active" : ""}`} onClick={() => setTab("audit")}>
-          <Shield size={16} /> Audit Repo
+        <button className={`tab-btn ${tab === "scan" ? "active" : ""}`} onClick={() => setTab("scan")}>
+          <Shield size={16} /> Scan
         </button>
-        <button className={`tab-btn ${tab === "fleet" ? "active" : ""}`} onClick={() => setTab("fleet")}>
-          <CalendarClock size={16} /> Fleet &amp; Schedule
+        <button className={`tab-btn ${tab === "schedule" ? "active" : ""}`} onClick={() => setTab("schedule")}>
+          <CalendarClock size={16} /> Schedule &amp; Fleet
         </button>
-        <button className={`tab-btn ${tab === "range" ? "active" : ""}`} onClick={() => setTab("range")}>
-          <Sparkles size={16} /> Cyber Range &amp; Rules
-        </button>
-        <button className={`tab-btn ${tab === "runs" ? "active" : ""}`} onClick={() => setTab("runs")}>
-          <Activity size={16} /> Live Runs &amp; Alerts ({runs.length})
+        <button className={`tab-btn ${tab === "settings" ? "active" : ""}`} onClick={() => setTab("settings")}>
+          <Settings size={16} /> Settings &amp; Keys
         </button>
       </nav>
 
@@ -367,149 +409,170 @@ export default function App() {
         </div>
       )}
 
-      {tab === "audit" && (
+      {tab === "scan" && (
         <div className="grid-2">
-          <form className="card" onSubmit={handleLaunchAudit}>
-            <h2>1-Input Repo &amp; Commit Audit</h2>
+          <form className="card" onSubmit={handleStartScan}>
+            <h2>Scan a GitHub Repository</h2>
             <p className="card-desc">
-              Enter any GitHub repository URL or <code>owner/repo</code>. SecBox inspects git commit history with
-              Gitleaks, auto-detects stacks, and scans inside <code>--network none</code> Docker.
+              Paste any repository URL or <code>owner/repo</code>. SecBox checks git commit history for leaked keys
+              and scans Cloud, Container, CI, and AI code in an isolated container.
             </p>
 
             <div className="field">
-              <label>Repository URL or owner/repo</label>
-              <div className="row">
-                <input
-                  className="input"
-                  style={{ flex: 1 }}
-                  value={targetInput}
-                  onChange={(e) => setTargetInput(e.target.value)}
-                  placeholder="https://github.com/ritvikindupuri/AssumeBound"
-                />
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => void loadTargetCommits(targetInput)}
-                >
-                  <GitBranch size={15} /> Fetch Commits
-                </button>
-              </div>
+              <label>GitHub Repository</label>
+              <input
+                className="input"
+                value={targetInput}
+                onChange={(e) => setTargetInput(e.target.value)}
+                placeholder="https://github.com/ritvikindupuri/AssumeBound"
+              />
             </div>
 
             {userRepos.length > 0 && (
               <div className="field">
-                <label>Or pick from your GitHub repositories</label>
+                <label>Or choose one of your repositories</label>
                 <select
                   className="select"
                   value=""
                   onChange={(e) => {
-                    if (e.target.value) {
-                      setTargetInput(e.target.value);
-                      void loadTargetCommits(e.target.value);
-                    }
+                    if (e.target.value) setTargetInput(e.target.value);
                   }}
                 >
-                  <option value="">Select a repository ({userRepos.length} available)...</option>
+                  <option value="">Pick a repository ({userRepos.length})...</option>
                   {userRepos.map((r) => (
                     <option key={r.id} value={r.full_name}>
-                      {r.full_name} {r.private ? "(private)" : "(public)"} [{r.default_branch}]
+                      {r.full_name} {r.private ? "(private)" : "(public)"}
                     </option>
                   ))}
                 </select>
               </div>
             )}
 
-            <div className="grid-2">
-              <div className="field">
-                <label>Specialist Role</label>
-                <select className="select" value={role} onChange={(e) => setRole(e.target.value)}>
-                  <option value="auto">auto (detect stacks)</option>
-                  <option value="red-team">red-team (attack surface)</option>
-                  <option value="cloud-sec">cloud-sec (Terraform/IAM)</option>
-                  <option value="container-sec">container-sec (Docker/K8s)</option>
-                  <option value="ai-sec">ai-sec (MCP/LLM safety)</option>
-                  <option value="blue-team">blue-team (Falco/detections)</option>
-                  <option value="purple-team">purple-team (guardrails)</option>
-                </select>
-              </div>
-
-              <div className="field">
-                <label>Pinned Branch / Commit SHA (optional)</label>
-                <input
-                  className="input"
-                  list="commit-options"
-                  value={targetRef}
-                  onChange={(e) => setTargetRef(e.target.value)}
-                  placeholder="default branch HEAD"
-                />
-                <datalist id="commit-options">
-                  {targetCommits.map((c) => (
-                    <option key={c.sha} value={c.sha}>
-                      {c.sha.slice(0, 7)} — {c.commit.message.split("\n")[0]}
-                    </option>
-                  ))}
-                </datalist>
-              </div>
-            </div>
-
-            <div className="field">
-              <label>Subpaths filter (optional, comma-separated)</label>
-              <input
-                className="input"
-                value={targetPaths}
-                onChange={(e) => setTargetPaths(e.target.value)}
-                placeholder="Leave blank for entire repo"
-              />
-            </div>
-
-            <div className="field">
-              <label>Custom Focus Prompt (optional)</label>
-              <textarea
-                className="textarea"
-                rows={2}
-                value={taskPrompt}
-                onChange={(e) => setTaskPrompt(e.target.value)}
-                placeholder="Optional: e.g. Focus on mcp_cli.py subprocess calls and CI workflow permissions"
-              />
-            </div>
-
-            <div className="row" style={{ justifyContent: "space-between", marginTop: 8 }}>
-              <label className="row" style={{ fontSize: "0.84rem", color: "var(--muted)", cursor: "pointer" }}>
-                <input type="checkbox" checked={dryRun} onChange={(e) => setDryRun(e.target.checked)} />
-                Dry run only (skip Gemini)
-              </label>
-              <button type="submit" className="btn btn-primary">
-                <Play size={15} /> Run Security Audit
+            <div style={{ margin: "10px 0 14px" }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  const next = !showAdvanced;
+                  setShowAdvanced(next);
+                  if (next && targetCommits.length === 0) void loadTargetCommits(targetInput);
+                }}
+              >
+                {showAdvanced ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                Optional overrides (branch/commit, paths, role)
               </button>
             </div>
+
+            {showAdvanced && (
+              <div style={{ padding: 12, borderRadius: 10, background: "var(--surface-alt)", marginBottom: 14 }}>
+                <div className="field">
+                  <label>Branch or Commit SHA</label>
+                  <div className="row">
+                    <input
+                      className="input"
+                      style={{ flex: 1 }}
+                      list="commit-options"
+                      value={targetRef}
+                      onChange={(e) => setTargetRef(e.target.value)}
+                      placeholder="Default branch HEAD"
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => void loadTargetCommits(targetInput)}
+                    >
+                      <GitBranch size={13} /> Commits
+                    </button>
+                  </div>
+                  <datalist id="commit-options">
+                    {targetCommits.map((c) => (
+                      <option key={c.sha} value={c.sha}>
+                        {c.sha.slice(0, 7)} — {c.commit.message.split("\n")[0]}
+                      </option>
+                    ))}
+                  </datalist>
+                </div>
+
+                <div className="grid-2">
+                  <div className="field">
+                    <label>Specialist Focus</label>
+                    <select className="select" value={role} onChange={(e) => setRole(e.target.value)}>
+                      <option value="auto">Auto-detect stacks</option>
+                      <option value="red-team">Attack Surface (Red Team)</option>
+                      <option value="cloud-sec">Cloud / Terraform / IAM</option>
+                      <option value="container-sec">Containers / Kubernetes</option>
+                      <option value="ai-sec">AI / MCP / Python</option>
+                    </select>
+                  </div>
+
+                  <div className="field">
+                    <label>Folder Filter (optional)</label>
+                    <input
+                      className="input"
+                      value={targetPaths}
+                      onChange={(e) => setTargetPaths(e.target.value)}
+                      placeholder="Full repo"
+                    />
+                  </div>
+                </div>
+
+                <label className="row" style={{ fontSize: "0.82rem", color: "var(--muted)", cursor: "pointer" }}>
+                  <input type="checkbox" checked={dryRun} onChange={(e) => setDryRun(e.target.checked)} />
+                  Dry run only (skip Gemini summary)
+                </label>
+              </div>
+            )}
+
+            <button type="submit" className="btn btn-primary" disabled={saving}>
+              <Play size={15} /> {saving ? "Starting..." : "Run Security Scan"}
+            </button>
           </form>
 
           <div className="card">
-            <h3>
-              Latest Audit Runs (<code>cyber-audit.yml</code>)
-            </h3>
-            <p className="card-desc">
-              Click any run below to inspect live step timings, <code>cyber-toolbox</code> container build status, and
-              downloadable report artifacts.
-            </p>
-            {auditRuns.slice(0, 5).map((run) => (
-              <RunItem key={run.id} run={run} owner={owner} repo={repo} client={client} />
+            <div className="row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
+              <h2 style={{ margin: 0 }}>Recent Runs ({runs.length})</h2>
+              {viewerLogin && failedCount > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => void handleClearFailedRuns()}
+                  disabled={saving}
+                >
+                  <Trash2 size={13} color="#ef4444" /> Clear {failedCount} Failed
+                </button>
+              )}
+            </div>
+            <p className="card-desc">Expand a run to see live progress, download reports, or delete old runs.</p>
+
+            {runs.slice(0, 10).map((run) => (
+              <RunItem
+                key={run.id}
+                run={run}
+                owner={owner}
+                repo={repo}
+                client={client}
+                canWrite={Boolean(viewerLogin)}
+                onDelete={handleDeleteRun}
+              />
             ))}
-            {auditRuns.length === 0 && <div className="banner banner-info">No cyber-audit runs found yet.</div>}
+            {runs.length === 0 && (
+              <div className="banner banner-info">
+                No workflow runs loaded yet (add your GitHub PAT in Settings &amp; Keys or click Refresh).
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      {tab === "fleet" && (
+      {tab === "schedule" && (
         <div className="grid-2">
           <div className="card">
-            <h2>
-              Nightly Target Fleet (<code>SECBOX_TARGET_REPOS</code>)
-            </h2>
+            <h2>Nightly Fleet &amp; Schedule</h2>
             <p className="card-desc">
-              Repositories listed here run automatically in parallel on your scheduled sweep. Add <code>owner/repo</code>{" "}
-              or <code>owner/repo@branch</code>.
+              Repositories listed below are audited automatically on your schedule. Add <code>owner/repo</code> or{" "}
+              <code>owner/repo@branch</code>.
             </p>
+
             <div className="row">
               <input
                 className="input"
@@ -546,138 +609,51 @@ export default function App() {
                   </button>
                 </span>
               ))}
-              {fleetRepos.length === 0 && <span className="pill">Using fallback self-audit when empty</span>}
+              {fleetRepos.length === 0 && <span className="pill">No fleet repos added (falls back to self-audit)</span>}
             </div>
 
-            <button type="button" className="btn btn-primary" onClick={() => void handleSaveFleet()} disabled={busy}>
-              Save Fleet Variable to GitHub
-            </button>
-
-            <hr style={{ border: "none", borderTop: "1px solid var(--border)", margin: "18px 0" }} />
-
-            <h3>
-              Nightly Cron Schedule (<code>cyber-audit.yml</code>)
-            </h3>
-            <p className="card-desc">
-              Updates the <code>cron:</code> trigger on GitHub (requires PAT with <code>Workflows: Read &amp; write</code>).
-            </p>
-            <div className="chip-list">
-              {CRON_PRESETS.map((p) => (
-                <button
-                  key={p.cron}
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => setCronInput(p.cron)}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-            <div className="row">
+            <div className="field">
+              <label>Schedule (UTC Cron)</label>
+              <div className="chip-list" style={{ marginTop: 4 }}>
+                {CRON_PRESETS.map((p) => (
+                  <button
+                    key={p.cron}
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setCronInput(p.cron)}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
               <input
                 className="input"
-                style={{ flex: 1 }}
                 value={cronInput}
                 onChange={(e) => setCronInput(e.target.value)}
                 placeholder="30 1 * * *"
               />
-              <button type="button" className="btn btn-primary" onClick={() => void handleSaveCron()} disabled={busy}>
-                Save Schedule
-              </button>
             </div>
+
+            <button type="button" className="btn btn-primary" onClick={() => void handleSaveFleetAndCron()} disabled={saving}>
+              Save Fleet &amp; Schedule
+            </button>
           </div>
 
           <div className="card">
-            <h2>
-              Queued Overnight Tasks (<code>secbox-task</code> Issues)
-            </h2>
+            <h2>Detection Rules &amp; Self-Test</h2>
             <p className="card-desc">
-              Queue focused audits to run on the next scheduled sweep and close automatically when finished.
+              Verify custom Checkov, Semgrep, and YARA rules plus sandbox isolation using the Cyber Range.
             </p>
-            <form onSubmit={handleCreateIssue} style={{ marginBottom: 14 }}>
-              <div className="field">
-                <label>Task Title</label>
-                <input
-                  className="input"
-                  value={issueTitle}
-                  onChange={(e) => setIssueTitle(e.target.value)}
-                  placeholder="Audit AssumeBound Terraform IAM permissions"
-                />
-              </div>
-              <div className="field">
-                <label>
-                  Directives (<code>role:</code>, <code>target_repo:</code>, <code>target_ref:</code>)
-                </label>
-                <textarea
-                  className="textarea"
-                  rows={3}
-                  value={issueBody}
-                  onChange={(e) => setIssueBody(e.target.value)}
-                  placeholder={"role: cloud-sec\ntarget_repo: ritvikindupuri/AssumeBound\ntarget_ref: main\n\nInspect IAM & S3 policies."}
-                />
-              </div>
-              <button type="submit" className="btn btn-secondary" disabled={busy}>
-                <Plus size={15} /> Queue Task Issue
-              </button>
-            </form>
-
-            {issues.map((iss) => (
-              <div key={iss.id} className="list-item row" style={{ justifyContent: "space-between" }}>
-                <div>
-                  <strong>#{iss.number}</strong> {iss.title}
-                </div>
-                <a href={iss.html_url} target="_blank" rel="noreferrer" className="pill pill-blue">
-                  Open
-                </a>
-              </div>
-            ))}
-            {issues.length === 0 && <div className="banner banner-info">No open secbox-task issues queued.</div>}
-          </div>
-        </div>
-      )}
-
-      {tab === "range" && (
-        <div className="grid-2">
-          <div className="card">
-            <h2>6-Agent Cyber Range Regression</h2>
-            <p className="card-desc">
-              Validates custom Checkov, Semgrep, and YARA rules plus kernel capability dropping against isolated{" "}
-              <code>labs/vulnerable-stack/</code> fixtures.
-            </p>
-            <div className="grid-2">
-              <div className="field">
-                <label>Attack Domain</label>
-                <select className="select" value={rangeDomain} onChange={(e) => setRangeDomain(e.target.value)}>
-                  <option value="all">All Domains (Cloud, Container, AI)</option>
-                  <option value="cloud">Cloud (Terraform IAM / S3 / SSH)</option>
-                  <option value="container">Container (Docker / K8s / CapEff)</option>
-                  <option value="ai">AI / MCP (Command / Path / Secret)</option>
-                </select>
-              </div>
-              <div className="field">
-                <label>Mode</label>
-                <select className="select" value={rangeMode} onChange={(e) => setRangeMode(e.target.value)}>
-                  <option value="deterministic-only">deterministic-only (fast, zero LLM quota)</option>
-                  <option value="full-agent-drill">full-agent-drill (6-agent synthesis)</option>
-                </select>
-              </div>
-            </div>
-            <button type="button" className="btn btn-primary" onClick={() => void handleRunRange()} disabled={busy}>
-              <Play size={15} /> Run Cyber Range Drill
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ marginBottom: 14 }}
+              onClick={() => void handleRunRange()}
+              disabled={saving}
+            >
+              <Sparkles size={15} /> Run Detection Self-Test
             </button>
 
-            <div style={{ marginTop: 16 }}>
-              {rangeRuns.slice(0, 4).map((run) => (
-                <RunItem key={run.id} run={run} owner={owner} repo={repo} client={client} />
-              ))}
-            </div>
-          </div>
-
-          <div className="card">
-            <h2>
-              Detection-as-Code Rules (<code>rules/</code>)
-            </h2>
-            <p className="card-desc">Click any rule file to inspect shared policies enforced across scans and CI drills.</p>
             <div className="chip-list">
               {ruleFiles.map((f) => (
                 <button
@@ -695,45 +671,175 @@ export default function App() {
         </div>
       )}
 
-      {tab === "runs" && (
+      {tab === "settings" && (
         <div className="grid-2">
           <div className="card">
-            <h2>All Recent Workflow Runs</h2>
-            <p className="card-desc">Auto-refreshes every 6 seconds while any job is active.</p>
-            {runs.map((run) => (
-              <RunItem key={run.id} run={run} owner={owner} repo={repo} client={client} />
-            ))}
+            <h2>
+              <Lock size={16} style={{ verticalAlign: "-2px", marginRight: 6 }} />
+              GitHub Connection &amp; Encrypted API Keys
+            </h2>
+            <p className="card-desc">
+              Your GitHub PAT stays strictly in browser <code>sessionStorage</code>. API keys below are encrypted in your
+              browser using Curve25519 sealed-box cryptography before saving to GitHub Secrets.
+            </p>
+
+            <div className="field">
+              <label>SecBox Control Repository</label>
+              <input
+                className="input"
+                value={controlPlane}
+                onChange={(e) => setControlPlane(e.target.value)}
+                placeholder="ritvikindupuri/secbox"
+              />
+            </div>
+
+            <div className="field">
+              <label>GitHub Personal Access Token (Session Only)</label>
+              <div className="row">
+                <input
+                  type={showPat ? "text" : "password"}
+                  className="input"
+                  style={{ flex: 1 }}
+                  value={token}
+                  onChange={(e) => setToken(e.target.value)}
+                  placeholder="github_pat_..."
+                />
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowPat(!showPat)}>
+                  {showPat ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => void refreshAll()}>
+                  Verify
+                </button>
+              </div>
+              <span style={{ fontSize: "0.76rem", color: "var(--muted)" }}>
+                Fine-grained PAT scopes: Actions (R/W), Secrets (R/W), Variables (R/W), Contents (R/W), Workflows (R/W).
+              </span>
+            </div>
+
+            <hr style={{ border: "none", borderTop: "1px solid var(--border)", margin: "16px 0" }} />
+
+            <div className="field">
+              <div className="row" style={{ justifyContent: "space-between" }}>
+                <label>Gemini API Key (Encrypted in GitHub Secrets)</label>
+                {geminiSecretMeta ? (
+                  <span className="pill pill-green">
+                    Configured &middot; {new Date(geminiSecretMeta.updated_at).toLocaleDateString()}
+                  </span>
+                ) : (
+                  <span className="pill pill-amber">Status unknown / not set</span>
+                )}
+              </div>
+              <div className="row">
+                <input
+                  type={showGeminiKey ? "text" : "password"}
+                  className="input"
+                  style={{ flex: 1 }}
+                  value={geminiKeyInput}
+                  onChange={(e) => setGeminiKeyInput(e.target.value)}
+                  placeholder="Paste new GEMINI_API_KEY to encrypt & save..."
+                />
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setShowGeminiKey(!showGeminiKey)}
+                >
+                  {showGeminiKey ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={saving}
+                  onClick={() => void handleSaveSecret("GEMINI_API_KEY", geminiKeyInput, setGeminiKeyInput)}
+                >
+                  Save Key
+                </button>
+              </div>
+            </div>
+
+            <div className="field">
+              <div className="row" style={{ justifyContent: "space-between" }}>
+                <label>Private Repo Read Token (Optional SECBOX_TARGET_TOKEN)</label>
+                {targetTokenMeta ? (
+                  <span className="pill pill-green">
+                    Configured &middot; {new Date(targetTokenMeta.updated_at).toLocaleDateString()}
+                  </span>
+                ) : (
+                  <span className="pill">Optional</span>
+                )}
+              </div>
+              <div className="row">
+                <input
+                  type={showTargetToken ? "text" : "password"}
+                  className="input"
+                  style={{ flex: 1 }}
+                  value={targetTokenInput}
+                  onChange={(e) => setTargetTokenInput(e.target.value)}
+                  placeholder="Optional read token for private target repos..."
+                />
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setShowTargetToken(!showTargetToken)}
+                >
+                  {showTargetToken ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={saving}
+                  onClick={() =>
+                    void handleSaveSecret("SECBOX_TARGET_TOKEN", targetTokenInput, setTargetTokenInput)
+                  }
+                >
+                  Save Token
+                </button>
+              </div>
+            </div>
           </div>
 
           <div className="card">
-            <h2>GitHub Security SARIF Alerts</h2>
+            <h2>
+              <Cpu size={16} style={{ verticalAlign: "-2px", marginRight: 6 }} />
+              AI Model Configuration
+            </h2>
             <p className="card-desc">
-              Code Scanning alerts uploaded from <code>latest.sarif</code>.
+              Choose the primary Gemini model and automatic failover chain saved to GitHub Actions Variables.
             </p>
-            {alerts.map((al) => (
-              <div key={al.number} className="list-item">
-                <div className="row" style={{ justifyContent: "space-between" }}>
-                  <span className="row">
-                    <ShieldAlert size={15} color="#ef4444" />
-                    <strong>{al.rule.id}</strong>
-                  </span>
-                  <span className={statusPillClass("completed", al.state === "fixed" ? "success" : "failure")}>
-                    {al.state}
-                  </span>
-                </div>
-                <div style={{ fontSize: "0.82rem", color: "var(--muted)", marginTop: 4 }}>
-                  {al.rule.description} &middot;{" "}
-                  <a href={al.html_url} target="_blank" rel="noreferrer">
-                    View alert #{al.number}
-                  </a>
-                </div>
-              </div>
-            ))}
-            {alerts.length === 0 && (
-              <div className="banner banner-info">
-                No open SARIF alerts returned (or requires Security events read access).
-              </div>
-            )}
+
+            <div className="field">
+              <label>Primary Model (<code>GEMINI_MODEL</code>)</label>
+              <select className="select" value={primaryModel} onChange={(e) => setPrimaryModel(e.target.value)}>
+                {MODEL_OPTIONS.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="field">
+              <label>Or enter custom model ID</label>
+              <input
+                className="input"
+                value={primaryModel}
+                onChange={(e) => setPrimaryModel(e.target.value)}
+                placeholder="gemini-4-hydrogen"
+              />
+            </div>
+
+            <div className="field">
+              <label>Automatic Fallback Models (comma-separated <code>GEMINI_FALLBACK_MODELS</code>)</label>
+              <input
+                className="input"
+                value={fallbackModels}
+                onChange={(e) => setFallbackModels(e.target.value)}
+                placeholder="gemini-3.8-flash,gemini-3.5-flash-lite"
+              />
+            </div>
+
+            <button type="button" className="btn btn-primary" onClick={() => void handleSaveModels()} disabled={saving}>
+              Save Model Config
+            </button>
           </div>
         </div>
       )}

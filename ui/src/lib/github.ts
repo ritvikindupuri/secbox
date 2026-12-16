@@ -1,4 +1,5 @@
 import { decodeBase64Utf8, encodeBase64Utf8 } from "./helpers.ts";
+import { sealSecretForGitHub } from "./sealedBox.ts";
 
 export interface GitHubRepo {
   id: number;
@@ -91,6 +92,12 @@ export interface CodeScanningAlert {
   created_at: string;
 }
 
+export interface RepoSecretMeta {
+  name: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export class GitHubClient {
   private readonly token: string;
 
@@ -161,6 +168,40 @@ export class GitHubClient {
       `/repos/${owner}/${repo}/actions/runs/${runId}/artifacts`
     );
     return data.artifacts || [];
+  }
+
+  deleteRun(owner: string, repo: string, runId: number) {
+    return this.request<void>(`/repos/${owner}/${repo}/actions/runs/${runId}`, {
+      method: "DELETE",
+    });
+  }
+
+  async getSecretMeta(owner: string, repo: string, name: string): Promise<RepoSecretMeta | null> {
+    try {
+      return await this.request<RepoSecretMeta>(
+        `/repos/${owner}/${repo}/actions/secrets/${encodeURIComponent(name)}`
+      );
+    } catch (err) {
+      if (err instanceof Error && (err.message.includes("404") || err.message.includes("403"))) {
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  async saveEncryptedSecret(owner: string, repo: string, name: string, plaintext: string): Promise<void> {
+    const pk = await this.request<{ key_id: string; key: string }>(
+      `/repos/${owner}/${repo}/actions/secrets/public-key`
+    );
+    const encrypted_value = sealSecretForGitHub(plaintext, pk.key);
+    await this.request<void>(
+      `/repos/${owner}/${repo}/actions/secrets/${encodeURIComponent(name)}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ encrypted_value, key_id: pk.key_id }),
+      }
+    );
   }
 
   dispatchWorkflow(
