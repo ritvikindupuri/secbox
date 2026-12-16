@@ -86,6 +86,7 @@ Give SecBox a single GitHub repository (`owner/repo` or full URL). It clones the
 
 | Layer | Technologies & Standards |
 | :--- | :--- |
+| **Web Control Console** | React 18 + TypeScript + Vite (`ui/`), GitHub Pages (`.github/workflows/deploy-ui.yml`), Client-Side GitHub REST API |
 | **CI/CD & Orchestration** | GitHub Actions (`cyber-audit.yml`, `cyber-range.yml`, `action.yml`), Matrix Fleet Planner (`plan_targets.py`), Git Worktrees |
 | **AI Audit & Remediation** | Google Gemini API & Gemini CLI (`gemini-4-hydrogen`, `gemini-3.8-flash`, `gemini-3.5-flash-lite` auto-fallback) |
 | **Sandbox Isolation** | Docker (`--cap-drop=ALL`, `no-new-privileges`, `--network none`, `UID 1001`), Optional Incus KVM VMs |
@@ -113,6 +114,18 @@ No local servers, VPNs, or ChatGPT integrations are required to run SecBox.
 
 3. **Set your nightly fleet repositories (optional):**
    Under **Settings → Secrets and variables → Actions → Variables**, add **`SECBOX_TARGET_REPOS`** with comma-separated repositories (for example, `ritvikindupuri/AssumeBound,ritvikindupuri/my-checkov-policies@master`), or commit `agents/targets.yaml` (from `agents/targets.example.yaml`).
+
+4. **Enable the React Control Console (GitHub Pages or Local):**
+   * **GitHub Pages (Live Web UI):** In your repository, open **Settings → Pages → Build and deployment → Source** and choose **GitHub Actions**. Pushes touching `ui/` deploy automatically via [`.github/workflows/deploy-ui.yml`](.github/workflows/deploy-ui.yml).
+   * **Local Dev Server:**
+
+     ```bash
+     cd ui
+     npm install
+     npm run dev
+     ```
+
+   *(Provide a session-scoped GitHub Fine-grained PAT in the UI top bar with `Actions R/W`, `Contents R/W`, `Workflows R/W`, `Issues R/W`, and `Variables R/W` to launch scans, edit `SECBOX_TARGET_REPOS`, or update the cron schedule from the browser.)*
 
 ---
 
@@ -195,6 +208,7 @@ Reply with "SecBox Dot online" and keep answers concise.
 ## Technical Documentation
 
 * **[Technical Documentation](docs/TECHNICAL_DOCUMENTATION.md):** Sandbox flags, Gitleaks `--redact`, Before/After verdicts, custom rule packs, schemas, and CLI reference.
+* **[React Control Console](ui/src/App.tsx):** Client-side React + Vite dashboard for 1-input audits, fleet/cron setup, Cyber Range runs, and SARIF alerts.
 * **[Reusable Action](action.yml):** Composite GitHub Action underlying PR checks (`uses: ritvikindupuri/secbox@main`).
 * **[Optional Agent OpenAPI Schema](docs/chatgpt-dot-openapi.yaml):** OpenAPI 3.1.0 spec for ChatGPT Custom GPT orchestration.
 

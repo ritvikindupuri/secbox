@@ -128,6 +128,8 @@ python3 runner/cyber_range.py --domain all --mode deterministic-only
 
 ## 6. Repository File Reference
 
+* `ui/`: Client-side React + TypeScript + Vite DevSecOps Control Console (`GitHubClient`, 1-input launcher, fleet/schedule editor, Cyber Range & rule browser, live runs/SARIF viewer).
+* `.github/workflows/deploy-ui.yml`: Builds, tests, and deploys `ui/dist` to GitHub Pages.
 * `action.yml`: Reusable GitHub Composite Action for PR/CI offline sandbox scanning.
 * `agents/targets.example.yaml`: Example company fleet repository list for nightly scheduled sweeps (`01:30 UTC`).
 * `runner/plan_targets.py`: Matrix planner resolving PR gates, pinned dispatches, `SECBOX_TARGET_REPOS`, `agents/targets.yaml`, and `secbox-task` Issues.
