@@ -1,12 +1,14 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, ExternalLink, Package, Trash2 } from "lucide-react";
 import { GitHubClient, WorkflowArtifact, WorkflowJob, WorkflowRun } from "../lib/github";
 import { formatDuration } from "../lib/helpers";
 import { extractSpaceTagFromTitle, SpaceSessionRecord } from "../lib/spaces";
+import { ContainerStage } from "./ContainerStage";
 
 interface RunItemProps {
   run: WorkflowRun;
   linkedSession?: SpaceSessionRecord;
+  prefetchedJobs?: WorkflowJob[];
   owner: string;
   repo: string;
   client: GitHubClient;
@@ -15,7 +17,7 @@ interface RunItemProps {
 }
 
 function dotClass(status: string, conclusion: string | null): string {
-  if (status !== "completed") return "dot dot-info";
+  if (status !== "completed") return "dot dot-info dot-pulse";
   if (conclusion === "success") return "dot dot-ok";
   if (conclusion === "cancelled" || conclusion === "skipped") return "dot dot-warn";
   return "dot dot-err";
@@ -28,56 +30,10 @@ function statusClass(status: string, conclusion: string | null): string {
   return "status-label status-err";
 }
 
-function deriveSandboxStages(run: WorkflowRun, jobs: WorkflowJob[]) {
-  const allSteps = jobs.flatMap((j) => j.steps || []);
-  const findStep = (needle: string) =>
-    allSteps.find((s) => s.name.toLowerCase().includes(needle.toLowerCase()));
-
-  const provStep = findStep("Provision ephemeral Space sandbox") || findStep("Resolve and checkout");
-  const scanStep = findStep("Deterministic Before-Scan") || findStep("Static");
-  const agentStep = findStep("autonomous remediation");
-  const destroyStep = findStep("Destroy ephemeral Space sandbox");
-
-  const labelFor = (step: typeof provStep, fallback: string) => {
-    if (!step) return run.status === "completed" ? "completed" : fallback;
-    return step.status === "completed" ? step.conclusion || "done" : step.status;
-  };
-
-  return [
-    {
-      title: "1. Workspace Provision",
-      sub: labelFor(provStep, "pending"),
-      dot: provStep ? dotClass(provStep.status, provStep.conclusion) : dotClass(run.status, run.conclusion),
-    },
-    {
-      title: "2. Offline Sandbox Scan",
-      sub: `--network none · ${labelFor(scanStep, "queued")}`,
-      dot: scanStep ? dotClass(scanStep.status, scanStep.conclusion) : "dot dot-warn",
-    },
-    {
-      title: "3. Agent & Fix Verify",
-      sub: labelFor(agentStep, "queued"),
-      dot: agentStep ? dotClass(agentStep.status, agentStep.conclusion) : "dot dot-warn",
-    },
-    {
-      title: "4. Teardown & Destroy",
-      sub: destroyStep
-        ? labelFor(destroyStep, "active")
-        : run.status === "completed"
-          ? "destroyed"
-          : "scheduled",
-      dot: destroyStep
-        ? dotClass(destroyStep.status, destroyStep.conclusion)
-        : run.status === "completed"
-          ? "dot dot-ok"
-          : "dot dot-warn",
-    },
-  ];
-}
-
 export function RunItem({
   run,
   linkedSession,
+  prefetchedJobs,
   owner,
   repo,
   client,
@@ -87,14 +43,29 @@ export function RunItem({
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [jobs, setJobs] = useState<WorkflowJob[]>([]);
+  const [jobs, setJobs] = useState<WorkflowJob[]>(prefetchedJobs || []);
   const [artifacts, setArtifacts] = useState<WorkflowArtifact[]>([]);
   const [err, setErr] = useState("");
+
+  useEffect(() => {
+    if (prefetchedJobs && prefetchedJobs.length > 0) {
+      setJobs(prefetchedJobs);
+    }
+  }, [prefetchedJobs]);
+
+  useEffect(() => {
+    if (!open || run.status === "completed") return;
+    const timer = window.setInterval(() => {
+      void client.listJobs(owner, repo, run.id).then(setJobs).catch(() => undefined);
+    }, 3500);
+    return () => window.clearInterval(timer);
+  }, [open, run.status, run.id, client, owner, repo]);
 
   async function toggleDetails() {
     const next = !open;
     setOpen(next);
-    if (!next || jobs.length > 0) return;
+    if (!next) return;
+    if (jobs.length > 0 && run.status === "completed") return;
     setLoading(true);
     setErr("");
     try {
@@ -125,7 +96,6 @@ export function RunItem({
   const sessionLabel = parsedTag?.sessionId || linkedSession?.sessionId || `#${run.run_number}`;
   const targetLabel = parsedTag?.repo || linkedSession?.repo || run.name;
   const statusText = run.status === "completed" ? run.conclusion || "completed" : run.status;
-  const stages = deriveSandboxStages(run, jobs);
 
   return (
     <div className="session-row">
@@ -168,23 +138,13 @@ export function RunItem({
             </div>
           )}
 
-          <div className="lifecycle-track">
-            {stages.map((st) => (
-              <div key={st.title} className="lifecycle-stage">
-                <div className="lifecycle-stage-title">
-                  <span className={st.dot} />
-                  <span>{st.title}</span>
-                </div>
-                <div className="lifecycle-stage-sub">{st.sub}</div>
-              </div>
-            ))}
-          </div>
+          <ContainerStage run={run} jobs={jobs} linkedSession={linkedSession} />
 
-          {loading && <div className="hint">Loading sandbox steps and artifacts...</div>}
-          {err && <div className="notice notice-error">{err}</div>}
+          {loading && <div className="hint" style={{ marginTop: 8 }}>Syncing container steps...</div>}
+          {err && <div className="notice notice-error" style={{ marginTop: 8 }}>{err}</div>}
 
           {artifacts.length > 0 && (
-            <div className="artifact-row">
+            <div className="artifact-row" style={{ marginTop: 10 }}>
               {artifacts.map((art) => (
                 <a
                   key={art.id}
@@ -200,7 +160,7 @@ export function RunItem({
           )}
 
           {jobs.map((job) => (
-            <div key={job.id} style={{ marginTop: 8 }}>
+            <div key={job.id} style={{ marginTop: 10 }}>
               <div style={{ fontSize: "12px", fontWeight: 600, marginBottom: 4 }}>
                 {job.name}{" "}
                 <span className="mono" style={{ color: "var(--ink-muted)", fontWeight: 400 }}>

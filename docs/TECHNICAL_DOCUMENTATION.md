@@ -128,7 +128,7 @@ python3 runner/cyber_range.py --domain all --mode deterministic-only
 
 ## 6. Repository File Reference
 
-* `ui/`: Client-side React + TypeScript + Vite Space Security Console featuring a Perplexity-style Spaces sidebar, isolated `sbx-*` ephemeral sandbox session launcher & 4-stage lifecycle inspector, individual/bulk run deletion, fleet/schedule editor, Cyber Range & rule browser, `GEMINI_MODEL` / `GEMINI_FALLBACK_MODELS` configuration, and Curve25519 + Blake2b browser-encrypted GitHub Secrets setup (`tweetnacl` + `blakejs`).
+* `ui/`: Client-side React + TypeScript + Vite Space Security Console featuring a Perplexity-style Spaces sidebar, isolated `sbx-*` ephemeral sandbox session launcher with live container build/mount/execution/teardown visualization (`ContainerStage`), individual/bulk run deletion, fleet/schedule editor, Cyber Range & rule browser, `GEMINI_MODEL` / `GEMINI_FALLBACK_MODELS` configuration, and Curve25519 + Blake2b browser-encrypted GitHub Secrets setup (`tweetnacl` + `blakejs`).
 * `.github/workflows/deploy-ui.yml`: Builds, tests, and deploys `ui/dist` to GitHub Pages.
 * `action.yml`: Reusable GitHub Composite Action for PR/CI offline sandbox scanning.
 * `agents/targets.example.yaml`: Example company fleet repository list for nightly scheduled sweeps (`01:30 UTC`).

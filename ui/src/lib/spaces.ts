@@ -1,4 +1,4 @@
-import type { WorkflowRun } from "./github.ts";
+import type { WorkflowJob, WorkflowRun } from "./github.ts";
 import { normalizeRepoInput } from "./helpers.ts";
 
 export interface SandboxSpace {
@@ -103,6 +103,126 @@ export function buildSessionPrompt(spaceInstructions: string, sessionPrompt: str
     return `${specific}\n\nSpace Instructions:\n${base}`;
   }
   return specific || base;
+}
+
+export type ContainerPhase =
+  | "queued"
+  | "building"
+  | "mounting"
+  | "running"
+  | "destroying"
+  | "destroyed";
+
+export interface ContainerTelemetry {
+  phase: ContainerPhase;
+  headline: string;
+  activeStepName: string;
+  completedSteps: number;
+  totalSteps: number;
+  containerAlive: boolean;
+  progressPct: number;
+}
+
+export function deriveContainerTelemetry(
+  run: WorkflowRun,
+  jobs: WorkflowJob[]
+): ContainerTelemetry {
+  const auditJob =
+    jobs.find((j) => j.name.toLowerCase().includes("cyber-audit")) ||
+    jobs[jobs.length - 1];
+  const steps = auditJob?.steps || [];
+  const totalSteps = steps.length;
+  const completedSteps = steps.filter((s) => s.status === "completed").length;
+  const activeStep = steps.find((s) => s.status === "in_progress");
+
+  const findStep = (needle: string) =>
+    steps.find((s) => s.name.toLowerCase().includes(needle.toLowerCase()));
+
+  const buildStep = findStep("build hardened cyber-toolbox container");
+  const provStep = findStep("provision ephemeral space sandbox");
+  const scanStep = findStep("deterministic before-scan");
+  const agentStep = findStep("autonomous remediation");
+  const destroyStep = findStep("destroy ephemeral space sandbox");
+
+  if (run.status === "completed") {
+    return {
+      phase: "destroyed",
+      headline:
+        run.conclusion === "success"
+          ? "Sandbox destroyed (0 retained state)"
+          : `Sandbox torn down (${run.conclusion || "completed"})`,
+      activeStepName: destroyStep?.name || "Session finalized",
+      completedSteps,
+      totalSteps,
+      containerAlive: false,
+      progressPct: 100,
+    };
+  }
+
+  if (destroyStep?.status === "in_progress" || destroyStep?.status === "completed") {
+    return {
+      phase: "destroying",
+      headline: "Removing container (docker rm -f) & shredding workspace",
+      activeStepName: activeStep?.name || destroyStep.name,
+      completedSteps,
+      totalSteps,
+      containerAlive: false,
+      progressPct: 90,
+    };
+  }
+
+  if (
+    scanStep?.status === "in_progress" ||
+    agentStep?.status === "in_progress" ||
+    (scanStep?.status === "completed" && agentStep?.status !== "completed")
+  ) {
+    return {
+      phase: "running",
+      headline:
+        scanStep?.status === "in_progress"
+          ? "Container running offline scanners (--network none)"
+          : "Agent verifying findings & commit history",
+      activeStepName: activeStep?.name || scanStep?.name || "Scanning",
+      completedSteps,
+      totalSteps,
+      containerAlive: true,
+      progressPct: totalSteps > 0 ? Math.max(55, Math.round((completedSteps / totalSteps) * 100)) : 65,
+    };
+  }
+
+  if (provStep?.status === "in_progress" || (buildStep?.status === "completed" && provStep?.status !== "completed")) {
+    return {
+      phase: "mounting",
+      headline: "Cloning pinned target into isolated Space directory",
+      activeStepName: activeStep?.name || provStep?.name || "Provisioning workspace",
+      completedSteps,
+      totalSteps,
+      containerAlive: true,
+      progressPct: 40,
+    };
+  }
+
+  if (buildStep?.status === "in_progress" || steps.some((s) => s.status === "completed" || s.status === "in_progress")) {
+    return {
+      phase: "building",
+      headline: "Building cyber-toolbox:latest & isolated bridge",
+      activeStepName: activeStep?.name || buildStep?.name || "Preparing runner",
+      completedSteps,
+      totalSteps,
+      containerAlive: false,
+      progressPct: 20,
+    };
+  }
+
+  return {
+    phase: "queued",
+    headline: "Waiting for GitHub Actions runner allocation",
+    activeStepName: "Queued",
+    completedSteps: 0,
+    totalSteps,
+    containerAlive: false,
+    progressPct: 6,
+  };
 }
 
 export function filterRunsForSpace(

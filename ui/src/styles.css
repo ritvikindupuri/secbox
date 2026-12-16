@@ -882,4 +882,249 @@ code,
   .canvas {
     padding: 20px 16px 48px;
   }
+  .sandbox-diagram {
+    grid-template-columns: 1fr;
+  }
+  .sbx-pipe {
+    transform: rotate(90deg);
+    margin: 4px auto;
+  }
+}
+
+/* Live Container Lifecycle Visualizer (Kinetic Hairline Precision) */
+.dot-pulse {
+  animation: dotPulse 1.8s ease-in-out infinite;
+}
+
+@keyframes dotPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(59, 130, 246, 0);
+  }
+}
+
+.sandbox-stage {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.sandbox-stage-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border);
+}
+
+.sandbox-stage-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.sandbox-diagram {
+  display: grid;
+  grid-template-columns: 1fr 96px 1.25fr;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+}
+
+.sbx-node {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  background: var(--bg-subtle);
+}
+
+.sbx-node-kicker {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--ink-muted);
+  margin-bottom: 2px;
+}
+
+.sbx-node-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.sbx-pipe {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.sbx-pipe-label {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.sbx-pipe-svg {
+  width: 100%;
+  height: 16px;
+}
+
+.sbx-pipe-line {
+  stroke: #a1a1aa;
+  stroke-width: 1.5;
+  stroke-dasharray: 4 4;
+}
+
+.sbx-pipe-flow {
+  stroke: #18181b;
+  animation: pipeDash 0.9s linear infinite;
+}
+
+.sbx-pipe-arrow {
+  fill: #71717a;
+}
+
+.sbx-pipe[data-kinetic="true"] .sbx-pipe-arrow {
+  fill: #18181b;
+}
+
+@keyframes pipeDash {
+  to {
+    stroke-dashoffset: -16;
+  }
+}
+
+.sbx-container {
+  position: relative;
+  border-radius: 6px;
+  padding: 10px 12px;
+  border: 1px dashed var(--border-strong);
+  background: var(--bg);
+  transition: border-color 0.25s ease, opacity 0.25s ease, transform 0.25s ease;
+  overflow: hidden;
+}
+
+.sbx-container.phase-queued {
+  opacity: 0.65;
+}
+
+.sbx-container.phase-building {
+  border-style: dashed;
+  border-color: var(--ink);
+}
+
+.sbx-container.phase-mounting,
+.sbx-container.phase-running {
+  border-style: solid;
+  border-width: 1.5px;
+  border-color: var(--ink);
+}
+
+.sbx-container.phase-destroying {
+  border-style: dashed;
+  border-color: var(--err);
+  opacity: 0.85;
+}
+
+.sbx-container.phase-destroyed {
+  border-style: dashed;
+  border-color: var(--border);
+  background: var(--bg-subtle);
+  opacity: 0.78;
+}
+
+.sbx-container-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 6px;
+  margin-bottom: 7px;
+  border-bottom: 1px solid var(--border);
+}
+
+.sbx-state-tag {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg-hover);
+  color: var(--ink-2);
+  text-transform: uppercase;
+}
+
+.sbx-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 12px;
+}
+
+.sbx-kv {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.sbx-kv code {
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sbx-scan-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent 0%, #18181b 50%, transparent 100%);
+  animation: scanSweep 1.6s ease-in-out infinite;
+}
+
+@keyframes scanSweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.sandbox-progress-track {
+  height: 2px;
+  background: var(--bg-hover);
+  width: 100%;
+}
+
+.sandbox-progress-fill {
+  height: 100%;
+  background: var(--action);
+  transition: width 0.35s ease;
+}
+
+.sandbox-step-ticker {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  font-size: 11.5px;
+  color: var(--ink-2);
+  background: var(--bg-subtle);
+  border-top: 1px solid var(--border);
+}
+
+.sbx-ticker-prefix {
+  color: var(--ink-muted);
 }

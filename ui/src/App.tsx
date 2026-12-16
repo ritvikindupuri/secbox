@@ -22,6 +22,7 @@ import {
   RepoCommit,
   RepoContentItem,
   RepoSecretMeta,
+  WorkflowJob,
   WorkflowRun,
 } from "./lib/github";
 import {
@@ -41,6 +42,7 @@ import {
   SpaceSessionRecord,
 } from "./lib/spaces";
 import { RunItem } from "./components/RunItem";
+import { ContainerStage } from "./components/ContainerStage";
 
 type ViewMode = "space" | "schedule" | "settings";
 
@@ -117,6 +119,7 @@ export default function App() {
   const [userRepos, setUserRepos] = useState<GitHubRepo[]>([]);
   const [targetCommits, setTargetCommits] = useState<RepoCommit[]>([]);
   const [runs, setRuns] = useState<WorkflowRun[]>([]);
+  const [liveRunJobs, setLiveRunJobs] = useState<Record<number, WorkflowJob[]>>({});
 
   // Schedule & Fleet
   const [fleetRepos, setFleetRepos] = useState<string[]>([]);
@@ -258,15 +261,24 @@ export default function App() {
     ).then((lists) => setRuleFiles(lists.flat().filter((item) => item.type === "file")));
   }, [view, ruleFiles.length, client, owner, repo]);
 
-  // Poll every 6s while any sandbox session is running
+  // Poll runs every 4s while any sandbox session is queued or running
   useEffect(() => {
-    const active = runs.some((r) => r.status !== "completed");
-    if (!active) return;
-    const timer = window.setInterval(() => {
+    const activeRuns = runs.filter((r) => r.status !== "completed");
+    if (activeRuns.length === 0) return;
+
+    const poll = () => {
       void client.listRuns(owner, repo, 25).then(setRuns).catch(() => undefined);
-    }, 6000);
+      for (const activeRun of activeRuns.slice(0, 2)) {
+        void client
+          .listJobs(owner, repo, activeRun.id)
+          .then((jobs) => setLiveRunJobs((prev) => ({ ...prev, [activeRun.id]: jobs })))
+          .catch(() => undefined);
+      }
+    };
+    poll();
+    const timer = window.setInterval(poll, 3500);
     return () => window.clearInterval(timer);
-  }, [runs, client, owner, repo]);
+  }, [runs.map((r) => `${r.id}:${r.status}`).join(","), client, owner, repo]);
 
   async function loadTargetCommits(slugRaw: string) {
     const slug = normalizeRepoInput(slugRaw);
@@ -354,7 +366,8 @@ export default function App() {
         kind: "ok",
         text: `Provisioned ephemeral sandbox ${sessionId} for ${activeSpace.repo}. Workspace destroys automatically when done.`,
       });
-      setTimeout(() => void refreshAll(), 2200);
+      setTimeout(() => void refreshAll(), 1200);
+      setTimeout(() => void refreshAll(), 3200);
     } catch (e) {
       setBanner({ kind: "error", text: e instanceof Error ? e.message : "Could not launch sandbox session" });
     } finally {
@@ -452,7 +465,8 @@ export default function App() {
         mode: "deterministic-only",
       });
       setBanner({ kind: "ok", text: "Detection self-test dispatched (cyber-range.yml)." });
-      setTimeout(() => void refreshAll(), 2200);
+      setTimeout(() => void refreshAll(), 1200);
+      setTimeout(() => void refreshAll(), 3200);
     } catch (e) {
       setBanner({ kind: "error", text: e instanceof Error ? e.message : "Failed to dispatch self-test" });
     } finally {
@@ -534,6 +548,7 @@ export default function App() {
   const failedDisplayed = displayedRuns.filter(
     (r) => r.status === "completed" && r.conclusion === "failure"
   ).length;
+  const liveSpaceRun = displayedRuns.find((r) => r.status !== "completed");
 
   return (
     <div className="workspace-shell">
@@ -838,6 +853,16 @@ export default function App() {
               )}
             </div>
 
+            {liveSpaceRun && (
+              <div style={{ marginBottom: 20 }}>
+                <ContainerStage
+                  run={liveSpaceRun}
+                  jobs={liveRunJobs[liveSpaceRun.id] || []}
+                  linkedSession={sessionByRunId.get(liveSpaceRun.id)}
+                />
+              </div>
+            )}
+
             <section className="panel">
               <div className="panel-head">
                 <div className="panel-head-left">
@@ -877,6 +902,7 @@ export default function App() {
                   key={run.id}
                   run={run}
                   linkedSession={sessionByRunId.get(run.id)}
+                  prefetchedJobs={liveRunJobs[run.id]}
                   owner={owner}
                   repo={repo}
                   client={client}

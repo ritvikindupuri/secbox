@@ -4,10 +4,11 @@ import {
   buildSessionPrompt,
   createSessionId,
   createSpaceFromRepo,
+  deriveContainerTelemetry,
   extractSpaceTagFromTitle,
   filterRunsForSpace,
 } from "../src/lib/spaces.ts";
-import type { WorkflowRun } from "../src/lib/github.ts";
+import type { WorkflowJob, WorkflowRun } from "../src/lib/github.ts";
 
 test("createSpaceFromRepo builds normalized Space record from URL or slug", () => {
   const space = createSpaceFromRepo("https://github.com/ritvikindupuri/AssumeBound.git");
@@ -80,4 +81,63 @@ test("filterRunsForSpace isolates runs matching Space repo or session ledger", (
   const filtered = filterRunsForSpace(runs, space, []);
   assert.equal(filtered.length, 1);
   assert.equal(filtered[0].id, 1);
+});
+
+test("deriveContainerTelemetry transitions accurately across container build, scan, and teardown", () => {
+  const baseRun: WorkflowRun = {
+    id: 99,
+    name: "SecBox DevSecOps Audit & PR Gate",
+    workflow_id: 1,
+    path: ".github/workflows/cyber-audit.yml",
+    status: "in_progress",
+    conclusion: null,
+    event: "workflow_dispatch",
+    head_branch: "main",
+    head_sha: "abc",
+    html_url: "https://github.com/test/99",
+    created_at: "2026-12-16T00:00:00Z",
+    updated_at: "2026-12-16T00:00:30Z",
+    run_number: 5,
+  };
+
+  assert.equal(deriveContainerTelemetry({ ...baseRun, status: "queued" }, []).phase, "queued");
+
+  const buildingJobs: WorkflowJob[] = [
+    {
+      id: 1,
+      name: "cyber-audit (test)",
+      status: "in_progress",
+      conclusion: null,
+      html_url: "https://github.com/job/1",
+      steps: [
+        { number: 1, name: "Checkout SecBox control plane", status: "completed", conclusion: "success" },
+        { number: 2, name: "Build hardened cyber-toolbox container", status: "in_progress", conclusion: null },
+      ],
+    },
+  ];
+  const buildState = deriveContainerTelemetry(baseRun, buildingJobs);
+  assert.equal(buildState.phase, "building");
+  assert.equal(buildState.containerAlive, false);
+
+  const runningJobs: WorkflowJob[] = [
+    {
+      id: 1,
+      name: "cyber-audit (test)",
+      status: "in_progress",
+      conclusion: null,
+      html_url: "https://github.com/job/1",
+      steps: [
+        { number: 1, name: "Build hardened cyber-toolbox container", status: "completed", conclusion: "success" },
+        { number: 2, name: "Provision ephemeral Space sandbox workspace", status: "completed", conclusion: "success" },
+        { number: 3, name: "Run deterministic Before-Scan (Checkov, Trivy, Bandit, SecBox Semgrep)", status: "in_progress", conclusion: null },
+      ],
+    },
+  ];
+  const runState = deriveContainerTelemetry(baseRun, runningJobs);
+  assert.equal(runState.phase, "running");
+  assert.equal(runState.containerAlive, true);
+
+  const doneState = deriveContainerTelemetry({ ...baseRun, status: "completed", conclusion: "success" }, runningJobs);
+  assert.equal(doneState.phase, "destroyed");
+  assert.equal(doneState.containerAlive, false);
 });

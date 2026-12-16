@@ -39,6 +39,8 @@ export interface WorkflowJob {
     status: string;
     conclusion: string | null;
     number: number;
+    started_at?: string | null;
+    completed_at?: string | null;
   }>;
 }
 
