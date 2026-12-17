@@ -122,6 +122,11 @@ No local servers, VPNs, or ChatGPT integrations are required to run SecBox.
 
 4. **Open or Deploy the React Container Console (GitHub Pages or Local):**
    * **Live Web UI (GitHub Pages):** Open **`https://ritvikindupuri.github.io/secbox/`** (or enable **Settings → Pages → Source: GitHub Actions** on your fork so pushes touching `ui/` deploy via [`.github/workflows/deploy-ui.yml`](.github/workflows/deploy-ui.yml)).
+   * **Generate a Session PAT for the Web UI (GitHub):**
+     1. Open **GitHub Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
+     2. Under **Repository access**, select **All repositories** or **Only select repositories** → pick **`secbox`** *(leaving it on **Public repositories** hides `Actions`, `Secrets`, and `Variables`)*.
+     3. Under **Permissions → Repository → `+ Add permissions`**, set **Actions**, **Secrets**, **Variables**, **Contents**, and **Workflows** to **Read and write** *(or create a **Tokens (classic)** PAT with **`repo`** and **`workflow`**)*.
+     4. Paste the token under **Settings & Keys → Fine-grained PAT** in the Web UI and click **Verify**.
    * **Target Workspaces & Live Container Provisioning:**
      * **Targets Sidebar:** Group target repositories (`owner/repo`) with saved default paths, focus lenses, and optional target instructions.
      * **Live Container Viewport:** Clicking **Launch Sandbox** opens a live Kasm-style provisioning viewport and command stream driven directly by GitHub Actions job steps as `cyber-toolbox:latest` builds, mounts `/workspace:ro` inside `${{ runner.temp }}/sandboxes/<session_id>/`, runs `--network none --cap-drop=ALL` scanners, and destroys the container (`docker rm -f`), with per-run and bulk deletion for completed runs.
@@ -134,8 +139,6 @@ No local servers, VPNs, or ChatGPT integrations are required to run SecBox.
      npm install
      npm run dev
      ```
-
-   *(Provide a session-scoped GitHub Fine-grained PAT in **Settings & Keys** with `Actions (R/W)`, `Secrets (R/W)`, `Variables (R/W)`, `Contents (R/W)`, `Workflows (R/W)`, and `Issues (R/W)` to launch scans, delete runs, save encrypted keys, edit `SECBOX_TARGET_REPOS`, or update the cron schedule from the browser.)*
 
 ---
 

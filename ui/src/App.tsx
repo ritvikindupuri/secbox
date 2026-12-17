@@ -1095,7 +1095,7 @@ export default function App() {
                   </button>
                 </div>
                 <span className="hint">
-                  Required scopes: Actions (R/W), Secrets (R/W), Variables (R/W), Contents (R/W), Workflows (R/W).
+                  Under <strong>Repository access</strong> choose <code>Only select repositories</code> (<code>secbox</code>) or <code>All repositories</code> (not <em>Public repositories</em>) so <strong>Repository &rarr; + Add permissions</strong> lists <strong>Actions</strong>, <strong>Secrets</strong>, <strong>Variables</strong>, <strong>Contents</strong>, and <strong>Workflows</strong> (Read &amp; write), or use a Classic PAT with <code>repo</code> + <code>workflow</code>.
                 </span>
               </div>
             </section>
