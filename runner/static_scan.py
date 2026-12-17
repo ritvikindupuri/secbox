@@ -56,11 +56,11 @@ def _run_docker_tool(workspace: Path, rules_dir: Path, inner_cmd: str, dry_run: 
         f"{workspace.resolve()}:/workspace:ro",
     ]
     session_id = os.environ.get("SECBOX_SESSION_ID", "").strip()
-    space_name = os.environ.get("SECBOX_SPACE_NAME", "").strip()
+    target_label = os.environ.get("SECBOX_TARGET_LABEL", "").strip()
     if session_id:
         cmd.extend(["--label", f"secbox.session={session_id}"])
-    if space_name:
-        cmd.extend(["--label", f"secbox.space={space_name}"])
+    if target_label:
+        cmd.extend(["--label", f"secbox.target={target_label}"])
     if rules_dir.exists():
         cmd.extend(["-v", f"{rules_dir.resolve()}:/rules:ro"])
     cmd.extend([SANDBOX_IMAGE, "bash", "-lc", inner_cmd])

@@ -58,9 +58,9 @@ All rules in `rules/` are **shared across both pipelines**: tested against simul
 ## 4. Workflows, Composite Action (`action.yml`), & Optional `SecBox Dot`
 
 1. **Pinned Target Audit, Fleet Sweep & PR Gate (`.github/workflows/cyber-audit.yml`):**
-   - Triggers on `workflow_dispatch` (1-input `repo` accepting `owner/repo` or URL, optional `space_name`, `session_id`, `target_ref`, `target_paths`, `role=auto`, `dry_run`, `task_prompt`), nightly `schedule` (`30 1 * * *` / `01:30 UTC`), and `pull_request`.
+   - Triggers on `workflow_dispatch` (1-input `repo` accepting `owner/repo` or URL, optional `target_label`, `session_id`, `target_ref`, `target_paths`, `role=auto`, `dry_run`, `task_prompt`), nightly `schedule` (`30 1 * * *` / `01:30 UTC`), and `pull_request`.
    - Runs `runner/plan_targets.py` in a `plan` job to build the execution matrix across `SECBOX_TARGET_REPOS` / `agents/targets.yaml`, trusted open `secbox-task` GitHub Issues, or fallback self-audit paths (never `labs/vulnerable-stack/`).
-   - Provisions an ephemeral per-session Space workspace under `${{ runner.temp }}/spaces/<session_id>/target-workspace`, records `reports/sandbox-manifest.json`, writes `reports/recent-commits.txt`, runs `runner/static_scan.py` (Checkov, Trivy, Bandit, offline Semgrep, redacted Gitleaks commit scan) inside `--network none --cap-drop=ALL --tmpfs /tmp:rw,noexec,nosuid,size=512m` `cyber-toolbox` labeled with `secbox.session`/`secbox.space`, invokes `runner/overnight_runner.py` using `GEMINI_API_KEY`, `GEMINI_MODEL`, and `GEMINI_FALLBACK_MODELS` (defaulting to `gemini-3.8-flash,gemini-3.5-flash-lite`), and tears down containers plus workspace files in an `if: always()` teardown step.
+   - Provisions an ephemeral per-session workspace under `${{ runner.temp }}/sandboxes/<session_id>/target-workspace`, records `reports/sandbox-manifest.json`, writes `reports/recent-commits.txt`, runs `runner/static_scan.py` (Checkov, Trivy, Bandit, offline Semgrep, redacted Gitleaks commit scan) inside `--network none --cap-drop=ALL --tmpfs /tmp:rw,noexec,nosuid,size=512m` `cyber-toolbox` labeled with `secbox.session`/`secbox.target`, invokes `runner/overnight_runner.py` using `GEMINI_API_KEY`, `GEMINI_MODEL`, and `GEMINI_FALLBACK_MODELS` (defaulting to `gemini-3.8-flash,gemini-3.5-flash-lite`), and tears down containers plus workspace files in an `if: always()` teardown step.
    - Submits per-job `reports/latest.sarif` (`category: secbox-<job_id>`) and uploads `cyber-audit-reports-<job_id>` artifacts.
 2. **6-Agent Cyber Range Regression (`.github/workflows/cyber-range.yml`):**
    - Triggers on `pull_request` modifying `rules/**` or `labs/**`, nightly `schedule` (`0 2 * * *`), and `workflow_dispatch` (`domain`, `mode`).
@@ -128,7 +128,7 @@ python3 runner/cyber_range.py --domain all --mode deterministic-only
 
 ## 6. Repository File Reference
 
-* `ui/`: Client-side React + TypeScript + Vite Space Security Console featuring a Perplexity-style Spaces sidebar, isolated `sbx-*` ephemeral sandbox session launcher with live container build/mount/execution/teardown visualization (`ContainerStage`), individual/bulk run deletion, fleet/schedule editor, Cyber Range & rule browser, `GEMINI_MODEL` / `GEMINI_FALLBACK_MODELS` configuration, and Curve25519 + Blake2b browser-encrypted GitHub Secrets setup (`tweetnacl` + `blakejs`).
+* `ui/`: Client-side React + TypeScript + Vite Container Security Console featuring a `Targets` sidebar, isolated `sbx-*` ephemeral sandbox launcher with a live Kasm-style provisioning viewport & command stream (`ContainerStage`), individual/bulk run deletion, fleet/schedule editor, Cyber Range & rule browser, `GEMINI_MODEL` / `GEMINI_FALLBACK_MODELS` configuration, and Curve25519 + Blake2b browser-encrypted GitHub Secrets setup (`tweetnacl` + `blakejs`).
 * `.github/workflows/deploy-ui.yml`: Builds, tests, and deploys `ui/dist` to GitHub Pages.
 * `action.yml`: Reusable GitHub Composite Action for PR/CI offline sandbox scanning.
 * `agents/targets.example.yaml`: Example company fleet repository list for nightly scheduled sweeps (`01:30 UTC`).

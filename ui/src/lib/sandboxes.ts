@@ -1,7 +1,7 @@
 import type { WorkflowJob, WorkflowRun } from "./github.ts";
 import { normalizeRepoInput } from "./helpers.ts";
 
-export interface SandboxSpace {
+export interface AuditTarget {
   id: string;
   repo: string;
   label: string;
@@ -12,9 +12,9 @@ export interface SandboxSpace {
   createdAt: string;
 }
 
-export interface SpaceSessionRecord {
+export interface SandboxSessionRecord {
   sessionId: string;
-  spaceId: string;
+  targetId: string;
   repo: string;
   prompt: string;
   role: string;
@@ -25,26 +25,26 @@ export interface SpaceSessionRecord {
   runId?: number;
 }
 
-export const DEFAULT_SPACES: SandboxSpace[] = [
-  createSpaceFromRepo("ritvikindupuri/AssumeBound", {
+export const DEFAULT_TARGETS: AuditTarget[] = [
+  createTargetFromRepo("ritvikindupuri/AssumeBound", {
     defaultRole: "cloud-sec",
     customInstructions:
       "Focus on IAM boundaries, Terraform privilege escalation paths, and leaked credentials across commit history.",
   }),
-  createSpaceFromRepo("ritvikindupuri/my-checkov-policies", {
+  createTargetFromRepo("ritvikindupuri/my-checkov-policies", {
     defaultRole: "cloud-sec",
     customInstructions: "Verify custom Checkov YAML rules and policy edge cases across recent commits.",
   }),
-  createSpaceFromRepo("ritvikindupuri/secbox", {
+  createTargetFromRepo("ritvikindupuri/secbox", {
     defaultRole: "auto",
     defaultPaths: "runner,sandboxes,docker,.github,rules",
   }),
 ];
 
-export function createSpaceFromRepo(
+export function createTargetFromRepo(
   rawRepo: string,
-  overrides: Partial<SandboxSpace> = {}
-): SandboxSpace {
+  overrides: Partial<AuditTarget> = {}
+): AuditTarget {
   const repo = normalizeRepoInput(rawRepo);
   if (!repo || !repo.includes("/")) {
     throw new Error("Enter a valid repository slug (owner/repo) or GitHub URL.");
@@ -84,11 +84,11 @@ export function createSessionId(nowMs = Date.now(), randomBytes?: Uint8Array): s
   return `sbx-${ts}-${suffix}`;
 }
 
-export function extractSpaceTagFromTitle(
+export function extractSandboxTagFromTitle(
   displayTitle?: string
 ): { sessionId: string; repo: string } | null {
   if (!displayTitle) return null;
-  const match = displayTitle.match(/^SPACE\s+([^\s·]+)\s+·\s+(.+)$/);
+  const match = displayTitle.match(/^(?:SANDBOX|SPACE)\s+([^\s·]+)\s+·\s+(.+)$/);
   if (!match) return null;
   return {
     sessionId: match[1].trim(),
@@ -96,11 +96,11 @@ export function extractSpaceTagFromTitle(
   };
 }
 
-export function buildSessionPrompt(spaceInstructions: string, sessionPrompt: string): string {
-  const base = spaceInstructions.trim();
+export function buildSessionPrompt(targetInstructions: string, sessionPrompt: string): string {
+  const base = targetInstructions.trim();
   const specific = sessionPrompt.trim();
   if (base && specific) {
-    return `${specific}\n\nSpace Instructions:\n${base}`;
+    return `${specific}\n\nTarget Instructions:\n${base}`;
   }
   return specific || base;
 }
@@ -113,6 +113,16 @@ export type ContainerPhase =
   | "destroying"
   | "destroyed";
 
+export type StepUiStatus = "pending" | "active" | "done" | "error";
+
+export interface ProvisionChecklistItem {
+  id: string;
+  label: string;
+  detail: string;
+  cmd: string;
+  status: StepUiStatus;
+}
+
 export interface ContainerTelemetry {
   phase: ContainerPhase;
   headline: string;
@@ -121,11 +131,26 @@ export interface ContainerTelemetry {
   totalSteps: number;
   containerAlive: boolean;
   progressPct: number;
+  checklist: ProvisionChecklistItem[];
+}
+
+function stepStatus(
+  step: NonNullable<WorkflowJob["steps"]>[number] | undefined,
+  runCompleted: boolean
+): StepUiStatus {
+  if (!step) return runCompleted ? "done" : "pending";
+  if (step.status === "in_progress") return "active";
+  if (step.status === "completed") {
+    return step.conclusion === "failure" ? "error" : "done";
+  }
+  return "pending";
 }
 
 export function deriveContainerTelemetry(
   run: WorkflowRun,
-  jobs: WorkflowJob[]
+  jobs: WorkflowJob[],
+  sessionIdHint?: string,
+  targetRepoHint?: string
 ): ContainerTelemetry {
   const auditJob =
     jobs.find((j) => j.name.toLowerCase().includes("cyber-audit")) ||
@@ -138,24 +163,78 @@ export function deriveContainerTelemetry(
   const findStep = (needle: string) =>
     steps.find((s) => s.name.toLowerCase().includes(needle.toLowerCase()));
 
+  const checkoutStep = findStep("checkout secbox control plane");
   const buildStep = findStep("build hardened cyber-toolbox container");
-  const provStep = findStep("provision ephemeral space sandbox");
+  const provStep = findStep("provision ephemeral") || findStep("resolve and checkout");
   const scanStep = findStep("deterministic before-scan");
   const agentStep = findStep("autonomous remediation");
-  const destroyStep = findStep("destroy ephemeral space sandbox");
+  const destroyStep = findStep("destroy ephemeral");
 
-  if (run.status === "completed") {
+  const tag = extractSandboxTagFromTitle(run.display_title);
+  const sbxId = tag?.sessionId || sessionIdHint || `run-${run.run_number}`;
+  const repoSlug = tag?.repo || targetRepoHint || "target";
+  const isCompleted = run.status === "completed";
+
+  const checklist: ProvisionChecklistItem[] = [
+    {
+      id: "alloc",
+      label: "Allocate runner & isolated bridge",
+      detail: "ubuntu-latest · enable_icc=false",
+      cmd: "docker network create --driver bridge --opt com.docker.network.bridge.enable_icc=false cyber-sandbox-net",
+      status: checkoutStep ? stepStatus(checkoutStep, isCompleted) : run.status === "queued" ? "active" : "done",
+    },
+    {
+      id: "build",
+      label: "Build hardened container image",
+      detail: "cyber-toolbox:latest · uid 1001",
+      cmd: "docker build -t cyber-toolbox:latest -f docker/Dockerfile.cyber-toolbox docker",
+      status: stepStatus(buildStep, isCompleted),
+    },
+    {
+      id: "mount",
+      label: "Mount isolated target workspace",
+      detail: `/sandboxes/${sbxId} -> /workspace:ro`,
+      cmd: `git clone https://github.com/${repoSlug}.git $RUNNER_TEMP/sandboxes/${sbxId}/target-workspace`,
+      status: stepStatus(provStep, isCompleted),
+    },
+    {
+      id: "run",
+      label: "Execute --network none scanners",
+      detail: "Checkov · Trivy · Bandit · Semgrep · Gitleaks",
+      cmd: `docker run --rm --cap-drop=ALL --security-opt=no-new-privileges:true --network none --label secbox.session=${sbxId} -v ...:/workspace:ro cyber-toolbox:latest`,
+      status:
+        scanStep?.status === "in_progress" || agentStep?.status === "in_progress"
+          ? "active"
+          : agentStep?.status === "completed"
+            ? stepStatus(agentStep, isCompleted)
+            : stepStatus(scanStep, isCompleted),
+    },
+    {
+      id: "destroy",
+      label: "Destroy container & shred workspace",
+      detail: "docker rm -f · 0 retained state",
+      cmd: `docker ps -aq --filter label=secbox.session=${sbxId} | xargs -r docker rm -f && rm -rf $SANDBOX_ROOT_DIR`,
+      status: destroyStep
+        ? stepStatus(destroyStep, isCompleted)
+        : isCompleted
+          ? "done"
+          : "pending",
+    },
+  ];
+
+  if (isCompleted) {
     return {
       phase: "destroyed",
       headline:
         run.conclusion === "success"
-          ? "Sandbox destroyed (0 retained state)"
-          : `Sandbox torn down (${run.conclusion || "completed"})`,
+          ? "Container destroyed cleanly (0 retained state)"
+          : `Container torn down (${run.conclusion || "completed"})`,
       activeStepName: destroyStep?.name || "Session finalized",
       completedSteps,
       totalSteps,
       containerAlive: false,
       progressPct: 100,
+      checklist,
     };
   }
 
@@ -167,7 +246,8 @@ export function deriveContainerTelemetry(
       completedSteps,
       totalSteps,
       containerAlive: false,
-      progressPct: 90,
+      progressPct: 92,
+      checklist,
     };
   }
 
@@ -180,69 +260,73 @@ export function deriveContainerTelemetry(
       phase: "running",
       headline:
         scanStep?.status === "in_progress"
-          ? "Container running offline scanners (--network none)"
-          : "Agent verifying findings & commit history",
-      activeStepName: activeStep?.name || scanStep?.name || "Scanning",
+          ? "Container active · --network none · running static & commit scanners"
+          : "Container handoff · Gemini analyzing findings & commit history",
+      activeStepName: activeStep?.name || scanStep?.name || "Scanning inside container",
       completedSteps,
       totalSteps,
       containerAlive: true,
-      progressPct: totalSteps > 0 ? Math.max(55, Math.round((completedSteps / totalSteps) * 100)) : 65,
+      progressPct: totalSteps > 0 ? Math.max(58, Math.round((completedSteps / totalSteps) * 100)) : 68,
+      checklist,
     };
   }
 
   if (provStep?.status === "in_progress" || (buildStep?.status === "completed" && provStep?.status !== "completed")) {
     return {
       phase: "mounting",
-      headline: "Cloning pinned target into isolated Space directory",
+      headline: `Staging ${repoSlug} into ephemeral sandbox directory`,
       activeStepName: activeStep?.name || provStep?.name || "Provisioning workspace",
       completedSteps,
       totalSteps,
       containerAlive: true,
-      progressPct: 40,
+      progressPct: 42,
+      checklist,
     };
   }
 
   if (buildStep?.status === "in_progress" || steps.some((s) => s.status === "completed" || s.status === "in_progress")) {
     return {
       phase: "building",
-      headline: "Building cyber-toolbox:latest & isolated bridge",
+      headline: "Building cyber-toolbox:latest container image",
       activeStepName: activeStep?.name || buildStep?.name || "Preparing runner",
       completedSteps,
       totalSteps,
       containerAlive: false,
-      progressPct: 20,
+      progressPct: 22,
+      checklist,
     };
   }
 
   return {
     phase: "queued",
-    headline: "Waiting for GitHub Actions runner allocation",
-    activeStepName: "Queued",
+    headline: "Provisioning GitHub Actions runner for isolated container",
+    activeStepName: "Waiting for runner allocation",
     completedSteps: 0,
     totalSteps,
     containerAlive: false,
-    progressPct: 6,
+    progressPct: 8,
+    checklist,
   };
 }
 
-export function filterRunsForSpace(
+export function filterRunsForTarget(
   runs: WorkflowRun[],
-  space: SandboxSpace,
-  sessions: SpaceSessionRecord[]
+  target: AuditTarget,
+  sessions: SandboxSessionRecord[]
 ): WorkflowRun[] {
-  const targetSlug = space.repo.toLowerCase();
+  const targetSlug = target.repo.toLowerCase();
   const knownSessionIds = new Set(
-    sessions.filter((s) => s.spaceId === space.id).map((s) => s.sessionId.toLowerCase())
+    sessions.filter((s) => s.targetId === target.id).map((s) => s.sessionId.toLowerCase())
   );
   const linkedRunIds = new Set(
     sessions
-      .filter((s) => s.spaceId === space.id && typeof s.runId === "number")
+      .filter((s) => s.targetId === target.id && typeof s.runId === "number")
       .map((s) => s.runId as number)
   );
 
   return runs.filter((run) => {
     if (linkedRunIds.has(run.id)) return true;
-    const tag = extractSpaceTagFromTitle(run.display_title);
+    const tag = extractSandboxTagFromTitle(run.display_title);
     if (!tag) return false;
     return tag.repo.toLowerCase() === targetSlug || knownSessionIds.has(tag.sessionId.toLowerCase());
   });

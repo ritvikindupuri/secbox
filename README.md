@@ -53,14 +53,14 @@ Give SecBox a single GitHub repository (`owner/repo` or full URL). It clones the
 
 #### Main Audit Pipeline (`1` to `6`)
 
-1. **`1` Trigger the Audit:** Start a run from **GitHub Actions → Run workflow** by entering a single `repo` (`owner/repo` or GitHub URL), let the nightly fleet timer (`01:30 UTC` / `8:30 PM EST`) sweep your configured repositories, open a Pull Request on `secbox`, or optionally trigger runs via `SecBox Dot`.
-2. **`2` Scope Check, Commit Context & Stack Detection:** `agents/scope.yaml` verifies authorization, external repositories are cloned into a separate temporary workspace with git history intact, recent commits (`recent-commits.txt`) are captured, and `detect_repo_profile()` infers the tech stacks and best specialist role (`auto`).
-3. **`3` Run Offline Scanners (Before):** SecBox mounts the repository read-only inside an air-gapped `--network none` Docker container alongside shared `rules/` and runs `Checkov`, `Trivy` (config + secrets), `Bandit`, `Gitleaks --redact` (git commit history), and offline `Semgrep`, generating `baseline-counts.json` and a compact `baseline-top-findings.md` digest.
+1. **`1` Trigger the Audit or Launch From the Web Console:** Launch an ephemeral container session directly from the **React Container Console** (`https://ritvikindupuri.github.io/secbox/`) by choosing a target and clicking **Launch Sandbox** (streaming container creation, scanning, and teardown live), start a run via **GitHub Actions → Run workflow**, let the nightly fleet timer (`01:30 UTC` / `8:30 PM EST`) sweep your configured repositories, open a Pull Request on `secbox`, or optionally trigger runs via `SecBox Dot`.
+2. **`2` Scope Check, Ephemeral Session Workspace & Commit Context:** `agents/scope.yaml` verifies authorization, external repositories are cloned into a dedicated session directory (`${{ runner.temp }}/sandboxes/<session_id>/target-workspace`) with git history intact, recent commits (`recent-commits.txt`) are captured, and `detect_repo_profile()` infers the tech stacks and best specialist role (`auto`).
+3. **`3` Build Container & Run Offline Scanners (Before):** SecBox builds `cyber-toolbox:latest` on an isolated bridge (`cyber-sandbox-net`), mounts the repository read-only inside an air-gapped `--network none --cap-drop=ALL` container alongside shared `rules/`, and runs `Checkov`, `Trivy` (config + secrets), `Bandit`, `Gitleaks --redact` (git commit history), and offline `Semgrep`, generating `baseline-counts.json` and a compact `baseline-top-findings.md` digest.
 4. **`4` Gemini Security Analysis or Patching:** When `GEMINI_API_KEY` is configured:
-   * On external repo audits, single-shot Gemini pairs the baseline digest, recent commits, and flagged source excerpts with specialist rules (`cloud-sec`, `container-sec`, `ai-sec`, or `red-team`) to deliver an immediate evidence-backed audit report.
+   * On external repo audits, single-shot Gemini pairs the baseline digest, recent commits, and flagged source excerpts with specialist rules (`cloud-sec`, `container-sec`, `ai-sec`, or `red-team`) using primary + fallback models (`gemini-4-hydrogen`, `gemini-3.8-flash`, `gemini-3.5-flash-lite`) to deliver an immediate evidence-backed audit report.
    * On `secbox` self-audits with `--auto-pr`, Gemini CLI works inside an isolated task Git worktree (`agent/<task-id>`) to draft code fixes.
-5. **`5` Verification Gate (After):** If repository files were modified, SecBox re-runs the exact same offline scanner suite post-patch (`VERIFIED_CLEAN`, `VERIFIED_REDUCTION`, `NO_CHANGE`, or `REGRESSION`); read-only external audits record a `READ_ONLY_AUDIT` verification verdict.
-6. **`6` Deliver Outputs:** Runs upload `reports/latest.sarif` to GitHub Code Scanning, archive per-repo artifacts (`cyber-audit-reports-<job>` containing `baseline-counts.json`, `baseline-top-findings.md`, `recent-commits.txt`, and `audit-*.md`), post PR summaries on Pull Requests, and open Draft PRs on self-audits.
+5. **`5` Verification Gate & Container Teardown (After):** If repository files were modified, SecBox re-runs the exact same offline scanner suite post-patch (`VERIFIED_CLEAN`, `VERIFIED_REDUCTION`, `NO_CHANGE`, or `REGRESSION`); read-only external audits record a `READ_ONLY_AUDIT` verdict. An `if: always()` teardown step then removes session containers (`docker rm -f`), deletes temporary workspace files, and stamps `destroyed_at` into `reports/sandbox-manifest.json`.
+6. **`6` Deliver Outputs & Live Telemetry:** The Web Console tracks live container build, mount, scan, and teardown progress while runs upload `reports/latest.sarif` to GitHub Code Scanning, archive per-repo artifacts (`cyber-audit-reports-<job>` containing `baseline-counts.json`, `baseline-top-findings.md`, `recent-commits.txt`, `sandbox-manifest.json`, and `audit-*.md`), post PR summaries on Pull Requests, and open Draft PRs on self-audits.
 
 #### Independent Rules & Guardrail Testing (`7`)
 
@@ -115,11 +115,11 @@ No local servers, VPNs, or ChatGPT integrations are required to run SecBox.
 3. **Set your nightly fleet repositories (optional):**
    Under **Settings → Secrets and variables → Actions → Variables**, add **`SECBOX_TARGET_REPOS`** with comma-separated repositories (for example, `ritvikindupuri/AssumeBound,ritvikindupuri/my-checkov-policies@master`), or commit `agents/targets.yaml` (from `agents/targets.example.yaml`).
 
-4. **Open or Deploy the React Space Console (GitHub Pages or Local):**
+4. **Open or Deploy the React Container Console (GitHub Pages or Local):**
    * **Live Web UI (GitHub Pages):** Open **`https://ritvikindupuri.github.io/secbox/`** (or enable **Settings → Pages → Source: GitHub Actions** on your fork so pushes touching `ui/` deploy via [`.github/workflows/deploy-ui.yml`](.github/workflows/deploy-ui.yml)).
-   * **Space-Scoped Ephemeral Sandboxes:**
-     * **Spaces Sidebar:** Group target repositories (`owner/repo`) into dedicated Spaces with saved default paths, focus lenses, and persistent custom instructions.
-     * **Ephemeral Session Launcher:** Each launch generates a unique `sbx-*` session ID, provisions an isolated workspace (`${{ runner.temp }}/spaces/<session_id>/`), executes scanners in `--network none --cap-drop=ALL` Docker containers, tracks the 4-stage lifecycle (`Provision -> Offline Scan -> Agent Verify -> Teardown`), and allows deleting individual completed runs or bulk-clearing failed runs.
+   * **Target Workspaces & Live Container Provisioning:**
+     * **Targets Sidebar:** Group target repositories (`owner/repo`) with saved default paths, focus lenses, and optional target instructions.
+     * **Live Container Viewport:** Clicking **Launch Sandbox** opens a live Kasm-style provisioning viewport and command stream driven directly by GitHub Actions job steps as `cyber-toolbox:latest` builds, mounts `/workspace:ro` inside `${{ runner.temp }}/sandboxes/<session_id>/`, runs `--network none --cap-drop=ALL` scanners, and destroys the container (`docker rm -f`), with per-run and bulk deletion for completed runs.
      * **Fleet & Schedule:** Manage `SECBOX_TARGET_REPOS`, customize the UTC cron schedule, inspect rules, and launch Cyber Range self-tests.
      * **Settings & Keys:** Enter a session-scoped GitHub PAT, configure `GEMINI_MODEL` and `GEMINI_FALLBACK_MODELS` repository variables, and encrypt `GEMINI_API_KEY` or `SECBOX_TARGET_TOKEN` in your browser (Curve25519 + Blake2b sealed box via `tweetnacl` + `blakejs`) straight into GitHub Actions Secrets.
    * **Local Dev Server:**
@@ -213,7 +213,7 @@ Reply with "SecBox Dot online" and keep answers concise.
 ## Technical Documentation
 
 * **[Technical Documentation](docs/TECHNICAL_DOCUMENTATION.md):** Sandbox flags, Gitleaks `--redact`, Before/After verdicts, custom rule packs, schemas, and CLI reference.
-* **[React Space Console](ui/src/App.tsx):** Client-side React + Vite Space workspace (`Spaces`, `Fleet & Schedule`, `Settings & Keys`) with ephemeral `sbx-*` sandbox sessions, run deletion, and browser-encrypted GitHub Secrets setup (`https://ritvikindupuri.github.io/secbox/`).
+* **[React Container Console](ui/src/App.tsx):** Client-side React + Vite console (`Targets`, `Fleet & Schedule`, `Settings & Keys`) with live container provisioning stream, run deletion, and browser-encrypted GitHub Secrets setup (`https://ritvikindupuri.github.io/secbox/`).
 * **[Reusable Action](action.yml):** Composite GitHub Action underlying PR checks (`uses: ritvikindupuri/secbox@main`).
 * **[Optional Agent OpenAPI Schema](docs/chatgpt-dot-openapi.yaml):** OpenAPI 3.1.0 spec for ChatGPT Custom GPT orchestration.
 

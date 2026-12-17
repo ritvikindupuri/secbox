@@ -32,19 +32,19 @@ import {
   updateCronInWorkflowYaml,
 } from "./lib/helpers";
 import {
+  AuditTarget,
   buildSessionPrompt,
   createSessionId,
-  createSpaceFromRepo,
-  DEFAULT_SPACES,
-  extractSpaceTagFromTitle,
-  filterRunsForSpace,
-  SandboxSpace,
-  SpaceSessionRecord,
-} from "./lib/spaces";
+  createTargetFromRepo,
+  DEFAULT_TARGETS,
+  extractSandboxTagFromTitle,
+  filterRunsForTarget,
+  SandboxSessionRecord,
+} from "./lib/sandboxes";
 import { RunItem } from "./components/RunItem";
 import { ContainerStage } from "./components/ContainerStage";
 
-type ViewMode = "space" | "schedule" | "settings";
+type ViewMode = "target" | "schedule" | "settings";
 
 const MODEL_OPTIONS = [
   "gemini-4-hydrogen",
@@ -60,24 +60,25 @@ const CRON_PRESETS = [
 
 const RULE_FOLDERS = ["rules/semgrep", "rules/checkov", "rules/falco", "rules/yara"];
 
-function loadSavedSpaces(): SandboxSpace[] {
+function loadSavedTargets(): AuditTarget[] {
   try {
-    const raw = localStorage.getItem("secbox_spaces_v1");
+    const raw =
+      localStorage.getItem("secbox_targets_v2") || localStorage.getItem("secbox_spaces_v1");
     if (raw) {
-      const parsed = JSON.parse(raw) as SandboxSpace[];
+      const parsed = JSON.parse(raw) as AuditTarget[];
       if (Array.isArray(parsed) && parsed.length > 0) return parsed;
     }
   } catch {
-    // fall back to default seeded spaces
+    // fall back to default targets
   }
-  return DEFAULT_SPACES;
+  return DEFAULT_TARGETS;
 }
 
-function loadSavedSessions(): SpaceSessionRecord[] {
+function loadSavedSessions(): SandboxSessionRecord[] {
   try {
     const raw = localStorage.getItem("secbox_sessions_v1");
     if (raw) {
-      const parsed = JSON.parse(raw) as SpaceSessionRecord[];
+      const parsed = JSON.parse(raw) as SandboxSessionRecord[];
       if (Array.isArray(parsed)) return parsed;
     }
   } catch {
@@ -93,21 +94,25 @@ export default function App() {
   const [token, setToken] = useState(() => sessionStorage.getItem("secbox_pat") || "");
   const [showPat, setShowPat] = useState(false);
   const [viewerLogin, setViewerLogin] = useState("");
-  const [view, setView] = useState<ViewMode>("space");
+  const [view, setView] = useState<ViewMode>("target");
 
   const [banner, setBanner] = useState<{ kind: "ok" | "error" | "info"; text: string } | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  // Perplexity-style Spaces + Ephemeral Session Ledger
-  const [spaces, setSpaces] = useState<SandboxSpace[]>(loadSavedSpaces);
-  const [activeSpaceId, setActiveSpaceId] = useState<string>(
-    () => localStorage.getItem("secbox_active_space") || loadSavedSpaces()[0]?.id || ""
+  // Targets & Ephemeral Sandbox Session Ledger
+  const [targets, setTargets] = useState<AuditTarget[]>(loadSavedTargets);
+  const [activeTargetId, setActiveTargetId] = useState<string>(
+    () =>
+      localStorage.getItem("secbox_active_target") ||
+      localStorage.getItem("secbox_active_space") ||
+      loadSavedTargets()[0]?.id ||
+      ""
   );
-  const [sessions, setSessions] = useState<SpaceSessionRecord[]>(loadSavedSessions);
-  const [addingSpace, setAddingSpace] = useState(false);
-  const [newSpaceInput, setNewSpaceInput] = useState("");
-  const [runScopeFilter, setRunScopeFilter] = useState<"space" | "all">("space");
+  const [sessions, setSessions] = useState<SandboxSessionRecord[]>(loadSavedSessions);
+  const [addingTarget, setAddingTarget] = useState(false);
+  const [newTargetInput, setNewTargetInput] = useState("");
+  const [runScopeFilter, setRunScopeFilter] = useState<"target" | "all">("target");
 
   // Session Launcher Controls
   const [sessionPrompt, setSessionPrompt] = useState("");
@@ -120,6 +125,7 @@ export default function App() {
   const [targetCommits, setTargetCommits] = useState<RepoCommit[]>([]);
   const [runs, setRuns] = useState<WorkflowRun[]>([]);
   const [liveRunJobs, setLiveRunJobs] = useState<Record<number, WorkflowJob[]>>({});
+  const [pendingSession, setPendingSession] = useState<SandboxSessionRecord | null>(null);
 
   // Schedule & Fleet
   const [fleetRepos, setFleetRepos] = useState<string[]>([]);
@@ -141,19 +147,19 @@ export default function App() {
   const [primaryModel, setPrimaryModel] = useState("gemini-4-hydrogen");
   const [fallbackModels, setFallbackModels] = useState("gemini-3.8-flash,gemini-3.5-flash-lite");
 
-  const activeSpace = useMemo(
-    () => spaces.find((s) => s.id === activeSpaceId) || spaces[0],
-    [spaces, activeSpaceId]
+  const activeTarget = useMemo(
+    () => targets.find((t) => t.id === activeTargetId) || targets[0],
+    [targets, activeTargetId]
   );
 
-  // Sync launcher defaults when switching Spaces
+  // Sync launcher defaults when switching targets
   useEffect(() => {
-    if (!activeSpace) return;
-    setRole(activeSpace.defaultRole || "auto");
-    setTargetPaths(activeSpace.defaultPaths || "");
-    setTargetRef(activeSpace.defaultRef || "");
+    if (!activeTarget) return;
+    setRole(activeTarget.defaultRole || "auto");
+    setTargetPaths(activeTarget.defaultPaths || "");
+    setTargetRef(activeTarget.defaultRef || "");
     setTargetCommits([]);
-  }, [activeSpace?.id]);
+  }, [activeTarget?.id]);
 
   const [owner, repo] = useMemo(() => {
     const slug = normalizeRepoInput(controlPlane);
@@ -214,12 +220,12 @@ export default function App() {
   }, [owner, repo]);
 
   useEffect(() => {
-    localStorage.setItem("secbox_spaces_v1", JSON.stringify(spaces));
-  }, [spaces]);
+    localStorage.setItem("secbox_targets_v2", JSON.stringify(targets));
+  }, [targets]);
 
   useEffect(() => {
-    if (activeSpaceId) localStorage.setItem("secbox_active_space", activeSpaceId);
-  }, [activeSpaceId]);
+    if (activeTargetId) localStorage.setItem("secbox_active_target", activeTargetId);
+  }, [activeTargetId]);
 
   useEffect(() => {
     localStorage.setItem("secbox_sessions_v1", JSON.stringify(sessions.slice(0, 60)));
@@ -233,13 +239,13 @@ export default function App() {
     void refreshAll();
   }, [refreshAll]);
 
-  // Link runs back to locally created Space sessions using GitHub display_title session IDs
+  // Link runs back to locally created sandbox sessions using workflow display_title session IDs
   useEffect(() => {
     if (runs.length === 0 || sessions.length === 0) return;
     let changed = false;
     const bySessionId = new Map<string, number>();
     for (const run of runs) {
-      const tag = extractSpaceTagFromTitle(run.display_title);
+      const tag = extractSandboxTagFromTitle(run.display_title);
       if (tag) bySessionId.set(tag.sessionId.toLowerCase(), run.id);
     }
     const next = sessions.map((s) => {
@@ -251,7 +257,10 @@ export default function App() {
       return s;
     });
     if (changed) setSessions(next);
-  }, [runs, sessions]);
+    if (pendingSession && bySessionId.has(pendingSession.sessionId.toLowerCase())) {
+      setPendingSession(null);
+    }
+  }, [runs, sessions, pendingSession]);
 
   // Lazy-load Detection-as-Code files when opening Fleet & Schedule
   useEffect(() => {
@@ -261,10 +270,10 @@ export default function App() {
     ).then((lists) => setRuleFiles(lists.flat().filter((item) => item.type === "file")));
   }, [view, ruleFiles.length, client, owner, repo]);
 
-  // Poll runs every 4s while any sandbox session is queued or running
+  // Poll runs and active jobs every 3.5s while any sandbox container is provisioning/running
   useEffect(() => {
     const activeRuns = runs.filter((r) => r.status !== "completed");
-    if (activeRuns.length === 0) return;
+    if (activeRuns.length === 0 && !pendingSession) return;
 
     const poll = () => {
       void client.listRuns(owner, repo, 25).then(setRuns).catch(() => undefined);
@@ -278,7 +287,7 @@ export default function App() {
     poll();
     const timer = window.setInterval(poll, 3500);
     return () => window.clearInterval(timer);
-  }, [runs.map((r) => `${r.id}:${r.status}`).join(","), client, owner, repo]);
+  }, [runs.map((r) => `${r.id}:${r.status}`).join(","), pendingSession, client, owner, repo]);
 
   async function loadTargetCommits(slugRaw: string) {
     const slug = normalizeRepoInput(slugRaw);
@@ -291,56 +300,56 @@ export default function App() {
     }
   }
 
-  function handleCreateSpace(rawSlug: string) {
+  function handleAddTarget(rawSlug: string) {
     setBanner(null);
     try {
-      const created = createSpaceFromRepo(rawSlug);
-      const existing = spaces.find((s) => s.id === created.id);
+      const created = createTargetFromRepo(rawSlug);
+      const existing = targets.find((t) => t.id === created.id);
       if (existing) {
-        setActiveSpaceId(existing.id);
+        setActiveTargetId(existing.id);
       } else {
-        setSpaces((prev) => [created, ...prev]);
-        setActiveSpaceId(created.id);
+        setTargets((prev) => [created, ...prev]);
+        setActiveTargetId(created.id);
       }
-      setNewSpaceInput("");
-      setAddingSpace(false);
-      setView("space");
+      setNewTargetInput("");
+      setAddingTarget(false);
+      setView("target");
     } catch (e) {
       setBanner({ kind: "error", text: e instanceof Error ? e.message : "Invalid repository" });
     }
   }
 
-  function handleRemoveSpace(id: string) {
-    if (spaces.length <= 1) return;
-    const remaining = spaces.filter((s) => s.id !== id);
-    setSpaces(remaining);
-    if (activeSpaceId === id && remaining[0]) {
-      setActiveSpaceId(remaining[0].id);
+  function handleRemoveTarget(id: string) {
+    if (targets.length <= 1) return;
+    const remaining = targets.filter((t) => t.id !== id);
+    setTargets(remaining);
+    if (activeTargetId === id && remaining[0]) {
+      setActiveTargetId(remaining[0].id);
     }
   }
 
-  function updateActiveSpace(patch: Partial<SandboxSpace>) {
-    if (!activeSpace) return;
-    setSpaces((prev) => prev.map((s) => (s.id === activeSpace.id ? { ...s, ...patch } : s)));
+  function updateActiveTarget(patch: Partial<AuditTarget>) {
+    if (!activeTarget) return;
+    setTargets((prev) => prev.map((t) => (t.id === activeTarget.id ? { ...t, ...patch } : t)));
   }
 
   async function launchSandboxSession() {
-    if (!activeSpace) return;
+    if (!activeTarget) return;
     if (!token.trim()) {
       setView("settings");
-      setBanner({ kind: "error", text: "Add your GitHub PAT in Settings & Keys before starting a sandbox session." });
+      setBanner({ kind: "error", text: "Add your GitHub PAT in Settings & Keys before launching a sandbox." });
       return;
     }
 
     const sessionId = createSessionId();
-    const combinedPrompt = buildSessionPrompt(activeSpace.customInstructions, sessionPrompt);
+    const combinedPrompt = buildSessionPrompt(activeTarget.customInstructions, sessionPrompt);
 
     setSaving(true);
     setBanner(null);
     try {
       await client.dispatchWorkflow(owner, repo, "cyber-audit.yml", "main", {
-        repo: activeSpace.repo,
-        space_name: activeSpace.repo,
+        repo: activeTarget.repo,
+        target_label: activeTarget.repo,
         session_id: sessionId,
         target_ref: targetRef.trim(),
         target_paths: targetPaths.trim(),
@@ -349,10 +358,10 @@ export default function App() {
         task_prompt: combinedPrompt,
       });
 
-      const record: SpaceSessionRecord = {
+      const record: SandboxSessionRecord = {
         sessionId,
-        spaceId: activeSpace.id,
-        repo: activeSpace.repo,
+        targetId: activeTarget.id,
+        repo: activeTarget.repo,
         prompt: sessionPrompt.trim(),
         role,
         ref: targetRef.trim(),
@@ -361,15 +370,12 @@ export default function App() {
         dispatchedAt: new Date().toISOString(),
       };
       setSessions((prev) => [record, ...prev]);
+      setPendingSession(record);
       setSessionPrompt("");
-      setBanner({
-        kind: "ok",
-        text: `Provisioned ephemeral sandbox ${sessionId} for ${activeSpace.repo}. Workspace destroys automatically when done.`,
-      });
       setTimeout(() => void refreshAll(), 1200);
       setTimeout(() => void refreshAll(), 3200);
     } catch (e) {
-      setBanner({ kind: "error", text: e instanceof Error ? e.message : "Could not launch sandbox session" });
+      setBanner({ kind: "error", text: e instanceof Error ? e.message : "Could not launch container" });
     } finally {
       setSaving(false);
     }
@@ -465,8 +471,7 @@ export default function App() {
         mode: "deterministic-only",
       });
       setBanner({ kind: "ok", text: "Detection self-test dispatched (cyber-range.yml)." });
-      setTimeout(() => void refreshAll(), 1200);
-      setTimeout(() => void refreshAll(), 3200);
+      setTimeout(() => void refreshAll(), 2200);
     } catch (e) {
       setBanner({ kind: "error", text: e instanceof Error ? e.message : "Failed to dispatch self-test" });
     } finally {
@@ -533,12 +538,12 @@ export default function App() {
   }
 
   const displayedRuns = useMemo(() => {
-    if (runScopeFilter === "all" || !activeSpace) return runs;
-    return filterRunsForSpace(runs, activeSpace, sessions);
-  }, [runScopeFilter, activeSpace, runs, sessions]);
+    if (runScopeFilter === "all" || !activeTarget) return runs;
+    return filterRunsForTarget(runs, activeTarget, sessions);
+  }, [runScopeFilter, activeTarget, runs, sessions]);
 
   const sessionByRunId = useMemo(() => {
-    const map = new Map<number, SpaceSessionRecord>();
+    const map = new Map<number, SandboxSessionRecord>();
     for (const s of sessions) {
       if (s.runId) map.set(s.runId, s);
     }
@@ -548,7 +553,28 @@ export default function App() {
   const failedDisplayed = displayedRuns.filter(
     (r) => r.status === "completed" && r.conclusion === "failure"
   ).length;
-  const liveSpaceRun = displayedRuns.find((r) => r.status !== "completed");
+
+  const liveTargetRun = displayedRuns.find((r) => r.status !== "completed");
+  const syntheticPendingRun: WorkflowRun | null =
+    !liveTargetRun && pendingSession && pendingSession.targetId === activeTarget?.id
+      ? {
+          id: 0,
+          name: "SecBox DevSecOps Audit & PR Gate",
+          display_title: `SANDBOX ${pendingSession.sessionId} · ${pendingSession.repo}`,
+          workflow_id: 0,
+          path: ".github/workflows/cyber-audit.yml",
+          status: "queued",
+          conclusion: null,
+          event: "workflow_dispatch",
+          head_branch: "main",
+          head_sha: "",
+          html_url: "",
+          created_at: pendingSession.dispatchedAt,
+          updated_at: pendingSession.dispatchedAt,
+          run_number: 0,
+        }
+      : null;
+  const activeStageRun = liveTargetRun || syntheticPendingRun;
 
   return (
     <div className="workspace-shell">
@@ -558,33 +584,33 @@ export default function App() {
             <img src="./logo.png" alt="SecBox" />
             <span className="rail-brand-name">SecBox</span>
           </div>
-          <span className="rail-tag">SPACE</span>
+          <span className="rail-tag">SANDBOX</span>
         </div>
 
         <div className="rail-section-head">
-          <span>Spaces</span>
+          <span>Targets</span>
           <button
             type="button"
             className="icon-btn"
-            onClick={() => setAddingSpace((prev) => !prev)}
-            title="New repository space"
-            aria-label="New repository space"
+            onClick={() => setAddingTarget((prev) => !prev)}
+            title="Add repository target"
+            aria-label="Add repository target"
           >
             <Plus size={14} />
           </button>
         </div>
 
-        {addingSpace && (
-          <div className="new-space-box">
+        {addingTarget && (
+          <div className="new-target-box">
             <input
               className="input input-compact"
-              value={newSpaceInput}
-              onChange={(e) => setNewSpaceInput(e.target.value)}
+              value={newTargetInput}
+              onChange={(e) => setNewTargetInput(e.target.value)}
               placeholder="owner/repo or GitHub URL"
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault();
-                  handleCreateSpace(newSpaceInput);
+                  handleAddTarget(newTargetInput);
                 }
               }}
             />
@@ -593,7 +619,7 @@ export default function App() {
                 className="select input-compact"
                 value=""
                 onChange={(e) => {
-                  if (e.target.value) handleCreateSpace(e.target.value);
+                  if (e.target.value) handleAddTarget(e.target.value);
                 }}
               >
                 <option value="">From your GitHub repos...</option>
@@ -609,11 +635,11 @@ export default function App() {
                 type="button"
                 className="btn btn-primary btn-xs"
                 style={{ flex: 1 }}
-                onClick={() => handleCreateSpace(newSpaceInput)}
+                onClick={() => handleAddTarget(newTargetInput)}
               >
-                Add Space
+                Add Target
               </button>
-              <button type="button" className="btn btn-xs" onClick={() => setAddingSpace(false)}>
+              <button type="button" className="btn btn-xs" onClick={() => setAddingTarget(false)}>
                 Cancel
               </button>
             </div>
@@ -621,33 +647,33 @@ export default function App() {
         )}
 
         <div className="rail-list">
-          {spaces.map((space) => {
-            const isSelected = view === "space" && activeSpace?.id === space.id;
+          {targets.map((target) => {
+            const isSelected = view === "target" && activeTarget?.id === target.id;
             return (
               <div
-                key={space.id}
+                key={target.id}
                 className={`rail-item ${isSelected ? "active" : ""}`}
                 onClick={() => {
-                  setActiveSpaceId(space.id);
-                  setView("space");
+                  setActiveTargetId(target.id);
+                  setView("target");
                 }}
                 role="button"
                 tabIndex={0}
               >
                 <span className="rail-item-main">
                   <FolderGit2 size={14} color={isSelected ? "#09090b" : "#71717a"} />
-                  <span className="rail-item-label">{space.label}</span>
+                  <span className="rail-item-label">{target.label}</span>
                 </span>
-                {spaces.length > 1 && (
+                {targets.length > 1 && (
                   <button
                     type="button"
                     className="rail-item-del"
                     onClick={(e) => {
                       e.stopPropagation();
-                      handleRemoveSpace(space.id);
+                      handleRemoveTarget(target.id);
                     }}
-                    title={`Remove ${space.repo}`}
-                    aria-label={`Remove ${space.repo}`}
+                    title={`Remove ${target.repo}`}
+                    aria-label={`Remove ${target.repo}`}
                   >
                     <X size={12} />
                   </button>
@@ -714,12 +740,12 @@ export default function App() {
           </div>
         )}
 
-        {view === "space" && activeSpace && (
+        {view === "target" && activeTarget && (
           <>
             <header className="page-head">
               <div>
-                <div className="breadcrumb">spaces / {activeSpace.repo}</div>
-                <h1 className="page-title">{activeSpace.label}</h1>
+                <div className="breadcrumb">targets / {activeTarget.repo}</div>
+                <h1 className="page-title">{activeTarget.label}</h1>
                 <div className="spec-line">
                   <span>
                     <Shield size={12} /> Ephemeral Docker sandbox
@@ -731,7 +757,7 @@ export default function App() {
               </div>
               <a
                 className="btn btn-xs"
-                href={`https://github.com/${activeSpace.repo}`}
+                href={`https://github.com/${activeTarget.repo}`}
                 target="_blank"
                 rel="noreferrer"
               >
@@ -745,24 +771,24 @@ export default function App() {
                 value={sessionPrompt}
                 onChange={(e) => setSessionPrompt(e.target.value)}
                 onKeyDown={handleComposerKeyDown}
-                placeholder={`Launch an isolated sandbox session on ${activeSpace.repo}... (leave blank for full commit-history + attack-surface audit, Cmd/Ctrl+Enter to run)`}
+                placeholder={`Launch an ephemeral container session on ${activeTarget.repo}... (leave blank for full commit-history + attack-surface audit, Cmd/Ctrl+Enter to run)`}
               />
               <div className="composer-bar">
                 <div className="composer-controls">
                   <label className="inline-ctrl">
                     <span>Ref</span>
                     <input
-                      list="space-commits"
+                      list="target-commits"
                       style={{ width: 118 }}
                       value={targetRef}
                       onChange={(e) => setTargetRef(e.target.value)}
                       onFocus={() => {
-                        if (targetCommits.length === 0) void loadTargetCommits(activeSpace.repo);
+                        if (targetCommits.length === 0) void loadTargetCommits(activeTarget.repo);
                       }}
                       placeholder="HEAD"
                     />
                   </label>
-                  <datalist id="space-commits">
+                  <datalist id="target-commits">
                     {targetCommits.map((c) => (
                       <option key={c.sha} value={c.sha}>
                         {c.sha.slice(0, 7)} {c.commit.message.split("\n")[0]}
@@ -798,31 +824,31 @@ export default function App() {
                 </div>
 
                 <button type="submit" className="btn btn-primary" disabled={saving}>
-                  <Play size={13} /> {saving ? "Provisioning..." : "New Sandbox Session"}
+                  <Play size={13} /> {saving ? "Launching..." : "Launch Sandbox"}
                 </button>
               </div>
             </form>
 
-            <div className="space-instructions-row">
+            <div className="target-instructions-row">
               <button
                 type="button"
                 className="text-toggle"
                 onClick={() => setShowInstructions((prev) => !prev)}
               >
                 {showInstructions ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                Space instructions
-                {activeSpace.customInstructions.trim() ? " (active)" : ""}
+                Target instructions
+                {activeTarget.customInstructions.trim() ? " (active)" : ""}
               </button>
 
               {showInstructions && (
-                <div className="space-instructions-drawer">
+                <div className="target-instructions-drawer">
                   <div className="field" style={{ marginBottom: 8 }}>
-                    <label>Standing instructions sent to every session in {activeSpace.label}</label>
+                    <label>Standing audit guidance applied to every container launched for {activeTarget.label}</label>
                     <textarea
                       className="textarea"
                       rows={2}
-                      value={activeSpace.customInstructions}
-                      onChange={(e) => updateActiveSpace({ customInstructions: e.target.value })}
+                      value={activeTarget.customInstructions}
+                      onChange={(e) => updateActiveTarget({ customInstructions: e.target.value })}
                       placeholder="e.g., Check Terraform IAM policies, inspect Dockerfiles, and verify the last 10 commits."
                     />
                   </div>
@@ -830,8 +856,8 @@ export default function App() {
                     <label className="inline-ctrl">
                       <span>Default focus</span>
                       <select
-                        value={activeSpace.defaultRole}
-                        onChange={(e) => updateActiveSpace({ defaultRole: e.target.value })}
+                        value={activeTarget.defaultRole}
+                        onChange={(e) => updateActiveTarget({ defaultRole: e.target.value })}
                       >
                         <option value="auto">Auto-detect</option>
                         <option value="red-team">Attack surface</option>
@@ -843,8 +869,8 @@ export default function App() {
                     <label className="inline-ctrl">
                       <span>Default paths</span>
                       <input
-                        value={activeSpace.defaultPaths}
-                        onChange={(e) => updateActiveSpace({ defaultPaths: e.target.value })}
+                        value={activeTarget.defaultPaths}
+                        onChange={(e) => updateActiveTarget({ defaultPaths: e.target.value })}
                         placeholder="Full repo"
                       />
                     </label>
@@ -853,12 +879,12 @@ export default function App() {
               )}
             </div>
 
-            {liveSpaceRun && (
+            {activeStageRun && (
               <div style={{ marginBottom: 20 }}>
                 <ContainerStage
-                  run={liveSpaceRun}
-                  jobs={liveRunJobs[liveSpaceRun.id] || []}
-                  linkedSession={sessionByRunId.get(liveSpaceRun.id)}
+                  run={activeStageRun}
+                  jobs={liveRunJobs[activeStageRun.id] || []}
+                  linkedSession={sessionByRunId.get(activeStageRun.id) || pendingSession || undefined}
                 />
               </div>
             )}
@@ -866,14 +892,14 @@ export default function App() {
             <section className="panel">
               <div className="panel-head">
                 <div className="panel-head-left">
-                  <h2 className="panel-title">Sessions ({displayedRuns.length})</h2>
+                  <h2 className="panel-title">Sandbox Runs ({displayedRuns.length})</h2>
                   <div className="segmented">
                     <button
                       type="button"
-                      className={runScopeFilter === "space" ? "active" : ""}
-                      onClick={() => setRunScopeFilter("space")}
+                      className={runScopeFilter === "target" ? "active" : ""}
+                      onClick={() => setRunScopeFilter("target")}
                     >
-                      This Space
+                      This Target
                     </button>
                     <button
                       type="button"
@@ -913,8 +939,8 @@ export default function App() {
 
               {displayedRuns.length === 0 && (
                 <div className="empty-state">
-                  {runScopeFilter === "space" && runs.length > 0
-                    ? `No sessions matched ${activeSpace.repo} yet. Launch a new session above or switch to "All Runs".`
+                  {runScopeFilter === "target" && runs.length > 0
+                    ? `No runs matched ${activeTarget.repo} yet. Launch a sandbox above or switch to "All Runs".`
                     : "No workflow runs loaded yet."}
                 </div>
               )}

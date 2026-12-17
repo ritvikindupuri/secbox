@@ -1,5 +1,5 @@
 name: SecBox DevSecOps Audit & PR Gate
-run-name: ${{ inputs.session_id && format('SPACE {0} · {1}', inputs.session_id, inputs.repo || inputs.target_repo || 'fleet') || 'SecBox DevSecOps Audit & PR Gate' }}
+run-name: ${{ inputs.session_id && format('SANDBOX {0} · {1}', inputs.session_id, inputs.repo || inputs.target_repo || 'fleet') || 'SecBox DevSecOps Audit & PR Gate' }}
 
 on:
   pull_request:
@@ -52,8 +52,8 @@ on:
         required: false
         default: ""
         type: string
-      space_name:
-        description: "Optional Space identifier for UI sessions"
+      target_label:
+        description: "Optional target workspace label for UI sandbox sessions"
         required: false
         default: ""
         type: string
@@ -138,7 +138,7 @@ jobs:
             echo "Skipping Gemini CLI install (PR gate mode or GEMINI_API_KEY unset)."
           fi
 
-      - name: Provision ephemeral Space sandbox workspace
+      - name: Provision ephemeral sandbox workspace
         env:
           TARGET_REPO_IN: ${{ matrix.target_repo }}
           TARGET_REF_IN: ${{ matrix.target_ref }}
@@ -147,7 +147,7 @@ jobs:
           PROMPT_IN: ${{ matrix.task_prompt }}
           MODE_IN: ${{ matrix.mode }}
           ISSUE_NUM_IN: ${{ matrix.issue_number }}
-          SPACE_NAME_IN: ${{ inputs.space_name }}
+          TARGET_LABEL_IN: ${{ inputs.target_label }}
           SESSION_ID_IN: ${{ inputs.session_id }}
           TARGET_TOKEN: ${{ secrets.SECBOX_TARGET_TOKEN || github.token }}
           SELF_REPO: ${{ github.repository }}
@@ -174,11 +174,11 @@ jobs:
           token = os.environ.get("TARGET_TOKEN", "").strip()
           self_repo = os.environ.get("SELF_REPO", "ritvikindupuri/secbox").strip()
 
-          space_dir = temp_dir / "spaces" / session_id
-          target_ws = space_dir / "target-workspace"
-          if space_dir.exists():
-              shutil.rmtree(space_dir)
-          space_dir.mkdir(parents=True, exist_ok=True)
+          sandbox_dir = temp_dir / "sandboxes" / session_id
+          target_ws = sandbox_dir / "target-workspace"
+          if sandbox_dir.exists():
+              shutil.rmtree(sandbox_dir)
+          sandbox_dir.mkdir(parents=True, exist_ok=True)
 
           is_external = bool(target_repo and target_repo.lower() != self_repo.lower())
           if is_external:
@@ -194,7 +194,7 @@ jobs:
               effective_paths = target_paths or "runner,sandboxes,docker,.github,rules"
               effective_repo = self_repo
 
-          space_name = os.environ.get("SPACE_NAME_IN", "").strip() or effective_repo
+          target_label = os.environ.get("TARGET_LABEL_IN", "").strip() or effective_repo
           commit_sha = subprocess.check_output(
               ["git", "-C", str(scan_ws), "rev-parse", "HEAD"], text=True
           ).strip()
@@ -207,7 +207,7 @@ jobs:
               json.dumps(
                   {
                       "session_id": session_id,
-                      "space_name": space_name,
+                      "target_label": target_label,
                       "target_repo": effective_repo,
                       "pinned_commit": commit_sha,
                       "isolation": {
@@ -216,7 +216,7 @@ jobs:
                           "cap_drop": "ALL",
                           "no_new_privileges": True,
                           "tmpfs": "/tmp:rw,noexec,nosuid,size=512m",
-                          "ephemeral_workspace": str(space_dir),
+                          "ephemeral_workspace": str(sandbox_dir),
                       },
                       "started_at": datetime.now(timezone.utc).isoformat(),
                       "destroyed_at": None,
@@ -234,7 +234,7 @@ jobs:
               text=True,
           ).strip()[:3000]
           (reports_dir / "recent-commits.txt").write_text(
-              f"Space: {space_name}\n"
+              f"Target Workspace: {target_label}\n"
               f"Ephemeral Session ID: {session_id}\n"
               f"Detected Stacks: {', '.join(profile['stacks']) or 'general'}\n"
               f"Assigned Specialist Role: {role}\n\n"
@@ -281,9 +281,9 @@ jobs:
 
           with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as fh:
               fh.write(f"SCAN_WORKSPACE={scan_ws}\n")
-              fh.write(f"SPACE_SANDBOX_DIR={space_dir}\n")
+              fh.write(f"SANDBOX_ROOT_DIR={sandbox_dir}\n")
               fh.write(f"SECBOX_SESSION_ID={session_id}\n")
-              fh.write(f"SECBOX_SPACE_NAME={space_name}\n")
+              fh.write(f"SECBOX_TARGET_LABEL={target_label}\n")
               fh.write(f"TARGET_REPO={effective_repo}\n")
               fh.write(f"TARGET_COMMIT_SHA={commit_sha}\n")
               fh.write(f"TARGET_REF_INPUT={target_ref or 'HEAD'}\n")
@@ -365,14 +365,14 @@ jobs:
           )
           gh pr comment "${{ github.event.pull_request.number }}" --body "${COMMENT}" || true
 
-      - name: Destroy ephemeral Space sandbox
+      - name: Destroy ephemeral sandbox container
         if: always()
         run: |
           if [ -n "${SECBOX_SESSION_ID:-}" ]; then
             docker ps -aq --filter "label=secbox.session=${SECBOX_SESSION_ID}" | xargs -r docker rm -f || true
           fi
-          if [ -n "${SPACE_SANDBOX_DIR:-}" ] && [ -d "${SPACE_SANDBOX_DIR}" ]; then
-            rm -rf "${SPACE_SANDBOX_DIR}"
+          if [ -n "${SANDBOX_ROOT_DIR:-}" ] && [ -d "${SANDBOX_ROOT_DIR}" ]; then
+            rm -rf "${SANDBOX_ROOT_DIR}"
           fi
           python3 - <<'PY'
           import json

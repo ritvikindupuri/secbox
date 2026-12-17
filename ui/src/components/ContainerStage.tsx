@@ -1,138 +1,194 @@
-import { ExternalLink } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Box, Check, ExternalLink, Loader2, X } from "lucide-react";
 import { WorkflowJob, WorkflowRun } from "../lib/github";
-import { deriveContainerTelemetry, extractSpaceTagFromTitle, SpaceSessionRecord } from "../lib/spaces";
+import {
+  deriveContainerTelemetry,
+  extractSandboxTagFromTitle,
+  SandboxSessionRecord,
+} from "../lib/sandboxes";
 
 interface ContainerStageProps {
   run: WorkflowRun;
   jobs: WorkflowJob[];
-  linkedSession?: SpaceSessionRecord;
+  linkedSession?: SandboxSessionRecord;
+}
+
+function formatClock(startIso?: string | null, endIso?: string | null, liveTickMs?: number): string {
+  if (!startIso) return "00:00";
+  const start = Date.parse(startIso);
+  const end = endIso ? Date.parse(endIso) : liveTickMs || Date.now();
+  const secs = Math.max(0, Math.floor((end - start) / 1000));
+  const m = Math.floor(secs / 60)
+    .toString()
+    .padStart(2, "0");
+  const s = (secs % 60).toString().padStart(2, "0");
+  return `${m}:${s}`;
 }
 
 export function ContainerStage({ run, jobs, linkedSession }: ContainerStageProps) {
-  const telemetry = deriveContainerTelemetry(run, jobs);
-  const tag = extractSpaceTagFromTitle(run.display_title);
-  const sessionId = tag?.sessionId || linkedSession?.sessionId || `run-${run.run_number}`;
-  const isKinetic =
-    telemetry.phase === "building" ||
-    telemetry.phase === "mounting" ||
-    telemetry.phase === "running" ||
-    telemetry.phase === "destroying";
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const pipeLabel =
+  useEffect(() => {
+    if (run.status === "completed") return;
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [run.status]);
+
+  const tag = extractSandboxTagFromTitle(run.display_title);
+  const sessionId = tag?.sessionId || linkedSession?.sessionId || `run-${run.run_number}`;
+  const repoSlug = tag?.repo || linkedSession?.repo || "target";
+  const telemetry = deriveContainerTelemetry(run, jobs, sessionId, repoSlug);
+
+  const isFinished = telemetry.phase === "destroyed";
+  const ringRadius = 26;
+  const ringCirc = 2 * Math.PI * ringRadius;
+  const ringOffset = ringCirc - (telemetry.progressPct / 100) * ringCirc;
+
+  const phaseBadge =
     telemetry.phase === "queued"
-      ? "awaiting runner"
+      ? "ALLOCATING"
       : telemetry.phase === "building"
-        ? "docker build"
+        ? "BUILDING IMAGE"
         : telemetry.phase === "mounting"
-          ? "mount :ro"
+          ? "STAGING WORKSPACE"
           : telemetry.phase === "running"
-            ? "--network none"
+            ? "CONTAINER ACTIVE"
             : telemetry.phase === "destroying"
-              ? "docker rm -f"
-              : "torn down";
+              ? "TERMINATING"
+              : run.conclusion === "success"
+                ? "DESTROYED"
+                : (run.conclusion || "DONE").toUpperCase();
+
+  const elapsed = formatClock(
+    run.run_started_at || run.created_at,
+    run.status === "completed" ? run.updated_at : null,
+    nowMs
+  );
+
+  const visibleCmds = telemetry.checklist.filter((item) => item.status !== "pending");
 
   return (
-    <section className="sandbox-stage" data-phase={telemetry.phase} aria-live="polite">
-      <div className="sandbox-stage-head">
-        <div className="sandbox-stage-title">
-          <span
-            className={`dot ${
-              telemetry.phase === "destroyed"
-                ? run.conclusion === "success"
-                  ? "dot-ok"
-                  : "dot-err"
-                : telemetry.phase === "destroying"
-                  ? "dot-warn"
-                  : "dot-info dot-pulse"
-            }`}
-          />
-          <span className="mono" style={{ fontWeight: 600 }}>
-            {sessionId}
-          </span>
-          <span style={{ color: "var(--ink-muted)", fontSize: "12px" }}>{telemetry.headline}</span>
-        </div>
-
-        <div className="session-right">
-          {telemetry.totalSteps > 0 && (
-            <span className="mono" style={{ fontSize: "11.5px", color: "var(--ink-muted)" }}>
-              step {telemetry.completedSteps}/{telemetry.totalSteps}
-            </span>
-          )}
-          <a className="btn btn-xs" href={run.html_url} target="_blank" rel="noreferrer">
-            Live logs <ExternalLink size={11} />
-          </a>
-        </div>
-      </div>
-
-      <div className="sandbox-diagram">
-        <div className="sbx-node">
-          <div className="sbx-node-kicker">HOST WORKSPACE</div>
-          <div className="sbx-node-title mono">ubuntu-latest</div>
-          <div className="sbx-kv">
-            <span>dir</span>
-            <code title={`/spaces/${sessionId}`}>/spaces/{sessionId.slice(0, 14)}</code>
-          </div>
-          <div className="sbx-kv">
-            <span>target</span>
-            <code>{tag?.repo || linkedSession?.repo || "control-plane"}</code>
-          </div>
-        </div>
-
-        <div className="sbx-pipe" data-kinetic={isKinetic ? "true" : "false"}>
-          <div className="sbx-pipe-label mono">{pipeLabel}</div>
-          <svg className="sbx-pipe-svg" viewBox="0 0 120 16" preserveAspectRatio="none" aria-hidden="true">
-            <line
-              x1="2"
-              y1="8"
-              x2="112"
-              y2="8"
-              className={`sbx-pipe-line ${isKinetic ? "sbx-pipe-flow" : ""}`}
-            />
-            <polygon points="112,4 119,8 112,12" className="sbx-pipe-arrow" />
-          </svg>
-        </div>
-
-        <div className={`sbx-container phase-${telemetry.phase}`}>
-          <div className="sbx-container-bar">
-            <span className="mono" style={{ fontWeight: 600, fontSize: "12px" }}>
-              cyber-toolbox:latest
-            </span>
-            <span className="sbx-state-tag mono">{telemetry.phase}</span>
-          </div>
-
-          <div className="sbx-kv-grid">
-            <div className="sbx-kv">
-              <span>network</span>
-              <code>none</code>
+    <section className="kasm-stage" data-phase={telemetry.phase} aria-live="polite">
+      <div className="kasm-grid">
+        {/* Left: Live Container Session Viewport */}
+        <div className="kasm-viewport">
+          <div className="kasm-chrome">
+            <div className="kasm-chrome-left">
+              <span className={`kasm-led ${isFinished ? "led-done" : "led-live"}`} />
+              <span className="mono" style={{ fontSize: "12px", color: "#f4f4f5" }}>
+                cyber-toolbox:latest
+              </span>
             </div>
-            <div className="sbx-kv">
-              <span>caps</span>
-              <code>ALL dropped</code>
-            </div>
-            <div className="sbx-kv">
-              <span>mounts</span>
-              <code>/workspace:ro · /rules:ro</code>
-            </div>
-            <div className="sbx-kv">
-              <span>uid</span>
-              <code>1001 (non-root)</code>
+            <div className="kasm-chrome-right">
+              <span className="mono kasm-timer">{elapsed}</span>
+              <span className={`mono kasm-phase-pill phase-${telemetry.phase}`}>{phaseBadge}</span>
             </div>
           </div>
 
-          {isKinetic && <div className="sbx-scan-bar" aria-hidden="true" />}
+          <div className="kasm-center">
+            <div className="kasm-ring-wrap">
+              <svg className="kasm-ring" width="64" height="64" viewBox="0 0 64 64" aria-hidden="true">
+                <circle className="kasm-ring-bg" cx="32" cy="32" r={ringRadius} />
+                <circle
+                  className={`kasm-ring-fg ${!isFinished ? "kasm-ring-live" : ""}`}
+                  cx="32"
+                  cy="32"
+                  r={ringRadius}
+                  strokeDasharray={ringCirc}
+                  strokeDashoffset={ringOffset}
+                />
+              </svg>
+              <div className="kasm-ring-icon">
+                <Box size={18} color={telemetry.containerAlive ? "#fafafa" : "#a1a1aa"} />
+              </div>
+            </div>
+
+            <div className="kasm-status-copy">
+              <div className="kasm-headline">{telemetry.headline}</div>
+              <div className="kasm-specs mono">
+                <span>--network none</span>
+                <span>--cap-drop=ALL</span>
+                <span>uid=1001</span>
+                <span>{repoSlug}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="kasm-console mono">
+            {visibleCmds.length === 0 ? (
+              <div className="kasm-log-line">
+                <span className="kasm-prompt">$</span> dispatching workflow to ubuntu-latest runner
+                <span className="kasm-cursor">_</span>
+              </div>
+            ) : (
+              visibleCmds.map((item) => (
+                <div key={item.id} className="kasm-log-line">
+                  <span
+                    className={
+                      item.status === "done"
+                        ? "kasm-tag-ok"
+                        : item.status === "error"
+                          ? "kasm-tag-err"
+                          : "kasm-tag-run"
+                    }
+                  >
+                    [{item.status === "done" ? "ok" : item.status === "error" ? "err" : ".."}]
+                  </span>{" "}
+                  <span>{item.cmd}</span>
+                  {item.status === "active" && <span className="kasm-cursor">_</span>}
+                </div>
+              ))
+            )}
+          </div>
         </div>
-      </div>
 
-      <div className="sandbox-progress-track">
-        <div
-          className="sandbox-progress-fill"
-          style={{ width: `${telemetry.progressPct}%` }}
-        />
-      </div>
+        {/* Right: Provisioning Sequence Checklist */}
+        <div className="kasm-sidebar">
+          <div className="kasm-sidebar-head">
+            <div>
+              <div className="kasm-kicker">CONTAINER SESSION</div>
+              <div className="mono" style={{ fontSize: "13px", fontWeight: 600 }}>
+                {sessionId}
+              </div>
+            </div>
+            {run.html_url ? (
+              <a className="btn btn-xs" href={run.html_url} target="_blank" rel="noreferrer">
+                Logs <ExternalLink size={11} />
+              </a>
+            ) : (
+              <span className="mono" style={{ fontSize: "11px", color: "var(--ink-muted)" }}>
+                dispatching
+              </span>
+            )}
+          </div>
 
-      <div className="sandbox-step-ticker mono">
-        <span className="sbx-ticker-prefix">&gt;</span>
-        <span>{telemetry.activeStepName}</span>
+          <div className="kasm-checklist">
+            {telemetry.checklist.map((item, idx) => (
+              <div key={item.id} className={`kasm-step status-${item.status}`}>
+                <div className="kasm-step-icon">
+                  {item.status === "done" && <Check size={12} color="#15803d" />}
+                  {item.status === "error" && <X size={12} color="#b91c1c" />}
+                  {item.status === "active" && <Loader2 size={12} className="spin" color="#09090b" />}
+                  {item.status === "pending" && <span className="kasm-step-num">{idx + 1}</span>}
+                </div>
+                <div className="kasm-step-body">
+                  <div className="kasm-step-title">{item.label}</div>
+                  <div className="kasm-step-detail mono">{item.detail}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="kasm-sidebar-foot">
+            <div className="sandbox-progress-track">
+              <div className="sandbox-progress-fill" style={{ width: `${telemetry.progressPct}%` }} />
+            </div>
+            <div className="kasm-active-step mono">
+              <span>{telemetry.activeStepName}</span>
+              <span>{telemetry.progressPct}%</span>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
   );

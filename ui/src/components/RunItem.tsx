@@ -2,12 +2,12 @@ import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, ExternalLink, Package, Trash2 } from "lucide-react";
 import { GitHubClient, WorkflowArtifact, WorkflowJob, WorkflowRun } from "../lib/github";
 import { formatDuration } from "../lib/helpers";
-import { extractSpaceTagFromTitle, SpaceSessionRecord } from "../lib/spaces";
+import { extractSandboxTagFromTitle, SandboxSessionRecord } from "../lib/sandboxes";
 import { ContainerStage } from "./ContainerStage";
 
 interface RunItemProps {
   run: WorkflowRun;
-  linkedSession?: SpaceSessionRecord;
+  linkedSession?: SandboxSessionRecord;
   prefetchedJobs?: WorkflowJob[];
   owner: string;
   repo: string;
@@ -92,7 +92,7 @@ export function RunItem({
     }
   }
 
-  const parsedTag = extractSpaceTagFromTitle(run.display_title);
+  const parsedTag = extractSandboxTagFromTitle(run.display_title);
   const sessionLabel = parsedTag?.sessionId || linkedSession?.sessionId || `#${run.run_number}`;
   const targetLabel = parsedTag?.repo || linkedSession?.repo || run.name;
   const statusText = run.status === "completed" ? run.conclusion || "completed" : run.status;
