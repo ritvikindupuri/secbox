@@ -969,9 +969,12 @@ export default function App() {
                     </span>
                   </label>
 
-                  <label className="inline-check">
+                  <label className="inline-check tip-wrap">
                     <input type="checkbox" checked={dryRun} onChange={(e) => setDryRun(e.target.checked)} />
-                    Dry run
+                    <span className="tip-label">Dry run</span>
+                    <span className="tip-bubble" role="tooltip">
+                      Runs static container scanners and scope validation without calling Gemini AI, editing files, or opening Draft PRs.
+                    </span>
                   </label>
                 </div>
 
