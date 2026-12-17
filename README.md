@@ -31,7 +31,8 @@ Give SecBox a single GitHub repository (`owner/repo` or full URL). It clones the
 ## Key Capabilities
 
 * **One-Input Audits & Local Control Console:** Audit any public or private repository from the local console (`http://localhost:5173`) or a single workflow input (`owner/repo` or URL), with live container provisioning telemetry and automated commit-history checks.
-* **Air-Gapped Sandbox Isolation:** Untrusted repositories run inside ephemeral, non-root `--network none` Docker containers (`cyber-toolbox:latest`) that drop all Linux capabilities and shred temporary workspaces on exit.
+* **Air-Gapped Sandbox Isolation & SPACE MicroVMs:** Untrusted repositories run inside ephemeral, non-root `--network none` Docker containers (`cyber-toolbox:latest`) or optional self-hosted `perplexityai/SPACE` Firecracker microVMs (`--backend space` with `:suspend`/`:wake` snapshots), dropping all Linux capabilities and destroying temporary workspaces on exit.
+* **Live Container Hardening & Manifest Probe:** `runner/runtime_probe.py` validates `uid != 0`, `CapEff == 0`, absent `docker.sock`, read-only `/workspace`, and blocked outbound egress live while flagging non-root `USER`, `:latest`, `docker.sock`, and `privileged: true` risks in Dockerfiles, Compose, and Kubernetes manifests.
 * **2-Pass AI Threat Correlation & Verified Fixes:** Combines deterministic scanner baselines with repo-aware Gemini reasoning (`GEMINI_MODEL`) to trace cross-file privilege escalation, craft Focus-tailored audit plans, and verify patches **Before vs. After** so regressions never become Draft PRs.
 * **Company Fleet Automation & GitHub-Native Reporting:** Audits multiple repositories in parallel on a configurable schedule (`01:30 UTC`), consumes `secbox-task` issues, and delivers SARIF 2.1.0 alerts directly to GitHub Code Scanning.
 * **Scheduled Rule & Sandbox Self-Test:** Independently verifies shared Detection-as-Code rules (`rules/`) and container isolation guarantees at `02:00 UTC` without polluting production repository reports.
@@ -41,7 +42,7 @@ Give SecBox a single GitHub repository (`owner/repo` or full URL). It clones the
 | Domain | Scope Inspected | Engines & Rule Packs |
 | :--- | :--- | :--- |
 | **Cloud & IaC** | Terraform, Bicep, wildcard IAM roles, storage & ingress policies | Checkov (+ custom YAML policies), Trivy (`config`) |
-| **Containers & K8s** | Dockerfiles, non-root users, Linux capabilities, `docker.sock`, K8s manifests | Trivy, Checkov, Falco 0.35+ runtime rules |
+| **Containers & K8s** | Dockerfiles, non-root users, Linux capabilities, `docker.sock`, K8s manifests, live runtime probe | Trivy, Checkov, `runner/runtime_probe.py`, Falco 0.35+ |
 | **AI, Code & Secrets** | MCP/LLM tool handlers, shell/path risks, prompt injection, git commit secrets | Semgrep (offline rules), Bandit, YARA, Gitleaks (`--redact`) |
 
 ---
@@ -58,12 +59,12 @@ Give SecBox a single GitHub repository (`owner/repo` or full URL). It clones the
 
 1. **`1` Trigger the Audit or Launch Locally:** Run the **Local React Console** (`http://localhost:5173` via `cd ui && npm install && npm run dev`), choose a target, and click **Launch Sandbox** to stream container creation, scanning, and teardown live, or trigger via **GitHub Actions → Run workflow**, the nightly fleet timer (`01:30 UTC` / `8:30 PM EST`), Pull Requests, or optional `SecBox Dot`.
 2. **`2` Scope Check, Ephemeral Session Workspace & Stack Routing:** `agents/scope.yaml` verifies authorization, external repositories are cloned into a dedicated session directory (`${{ runner.temp }}/sandboxes/<session_id>/target-workspace`) with git history intact, recent commits (`recent-commits.txt`) are captured, and `detect_repo_profile()` routes the repository to its matching security tracks (`Cloud & IaC`, `Containers & K8s`, or `AI, Code & Secrets`).
-3. **`3` Pull/Build Container & Run Offline Scanners (Before):** SecBox pulls the prebuilt `cyber-toolbox:latest` image from GHCR (or builds with Buildx cache), mounts the repository read-only inside an air-gapped `--network none --cap-drop=ALL` container on `cyber-sandbox-net` alongside shared `rules/`, and runs `Checkov`, `Trivy`, `Bandit`, `Gitleaks --redact`, and offline `Semgrep`, generating `baseline-counts.json` and a compact `baseline-top-findings.md` digest.
+3. **`3` Pull/Build Container & Run Offline Scanners (Before):** SecBox pulls the prebuilt `cyber-toolbox:latest` image from GHCR (or builds with Buildx cache), mounts the repository read-only inside an air-gapped `--network none --cap-drop=ALL` container on `cyber-sandbox-net` (or an optional `perplexityai/SPACE` Firecracker microVM) alongside shared `rules/`, runs `Checkov`, `Trivy`, `Bandit`, `Gitleaks --redact`, and offline `Semgrep`, plus `runner/runtime_probe.py` container checks (`runtime-probe.json`, `runtime-probe.md`), generating `baseline-counts.json` and `baseline-top-findings.md`.
 4. **`4` Gemini Security Analysis or Patching:** When `GEMINI_API_KEY` is configured:
    * On external repo audits, Gemini (`GEMINI_MODEL`) correlates the baseline digest, recent commits, and flagged source excerpts for the detected stack to deliver an evidence-backed audit report.
    * On `secbox` self-audits with `--auto-pr`, Gemini CLI works inside an isolated task Git worktree (`agent/<task-id>`) to draft code fixes.
 5. **`5` Verification Gate & Container Teardown (After):** If repository files were modified, SecBox re-runs the exact same offline scanner suite post-patch (`VERIFIED_CLEAN`, `VERIFIED_REDUCTION`, `NO_CHANGE`, or `REGRESSION`); read-only external audits record a `READ_ONLY_AUDIT` verdict. An `if: always()` teardown step then removes session containers (`docker rm -f`), deletes temporary workspace files, and stamps `destroyed_at` into `reports/sandbox-manifest.json`.
-6. **`6` Deliver Outputs & Live Telemetry:** The Web Console tracks live container build, mount, scan, and teardown progress while runs upload `reports/latest.sarif` to GitHub Code Scanning, archive per-repo artifacts (`cyber-audit-reports-<job>` containing `baseline-counts.json`, `baseline-top-findings.md`, `recent-commits.txt`, `sandbox-manifest.json`, and `audit-*.md`), post PR summaries on Pull Requests, and open Draft PRs on self-audits.
+6. **`6` Deliver Outputs & Live Telemetry:** The Web Console tracks live container build, mount, scan, and teardown progress while runs upload `reports/latest.sarif` to GitHub Code Scanning, archive per-repo artifacts (`cyber-audit-reports-<job>` containing `baseline-counts.json`, `baseline-top-findings.md`, `runtime-probe.json`, `runtime-probe.md`, `recent-commits.txt`, `sandbox-manifest.json`, and `audit-*.md`), post PR summaries on Pull Requests, and open Draft PRs on self-audits.
 
 #### Independent Rules & Guardrail Testing (`7`)
 
@@ -92,7 +93,7 @@ Give SecBox a single GitHub repository (`owner/repo` or full URL). It clones the
 | **Local Control Console** | React 18 + TypeScript + Vite (`ui/`, runs locally at `http://localhost:5173`), Client-Side GitHub REST API |
 | **CI/CD & Orchestration** | GitHub Actions (`cyber-audit.yml`, `cyber-range.yml`, `action.yml`), Matrix Fleet Planner (`plan_targets.py`), Git Worktrees |
 | **AI Audit & Remediation** | Google Gemini API & Gemini CLI (`GEMINI_MODEL`, default `gemini-4-hydrogen`) |
-| **Sandbox Isolation** | Docker (`--cap-drop=ALL`, `no-new-privileges`, `--network none`, `UID 1001`), Optional Incus KVM VMs |
+| **Sandbox Isolation** | Docker (`--cap-drop=ALL`, `no-new-privileges`, `--network none`, `UID 1001`), Optional `perplexityai/SPACE` Firecracker microVMs (`SPACE_API_URL`), Optional Incus KVM VMs |
 | **Scanners & Rule Packs** | Checkov (+ custom YAML policies), Trivy, Bandit, Gitleaks (`--redact` commit history), Semgrep (offline custom rules), Falco 0.35+, YARA |
 | **Reporting & Issue Queue** | SARIF 2.1.0, Compact Findings Digest, Recent Commit Logs, Draft PRs, Trusted `secbox-task` Issues |
 | **Optional Chat Control** | ChatGPT Custom GPT (`SecBox Dot`) via GitHub REST API ([OpenAPI schema](docs/chatgpt-dot-openapi.yaml)) |
@@ -137,7 +138,7 @@ No local servers, VPNs, or ChatGPT integrations are required to run SecBox.
      * **Targets Sidebar:** Group target repositories (`owner/repo`) with saved default paths, focus lenses, and optional target instructions.
      * **Live Container Viewport:** Clicking **Launch Sandbox** opens a live Kasm-style provisioning viewport and command stream driven directly by GitHub Actions job steps as `cyber-toolbox:latest` builds, mounts `/workspace:ro` inside `${{ runner.temp }}/sandboxes/<session_id>/`, runs `--network none --cap-drop=ALL` scanners, and destroys the container (`docker rm -f`), with per-run and bulk deletion for completed runs.
      * **Fleet & Schedule:** Manage `SECBOX_TARGET_REPOS`, customize the UTC cron schedule, inspect rules, and launch Rule & Sandbox Self-Tests.
-     * **Settings & Keys:** Configure `GEMINI_MODEL`, manage your session-only PAT (`sessionStorage`), and encrypt `GEMINI_API_KEY` or `SECBOX_TARGET_TOKEN` in your browser (Curve25519 + Blake2b sealed box via `tweetnacl` + `blakejs`) straight into GitHub Actions Secrets.
+     * **Settings & Keys:** Configure `GEMINI_MODEL`, optional `perplexityai/SPACE` Firecracker microVM settings (`SPACE_API_URL`, `SPACE_TEMPLATE`, `SPACE_API_TOKEN`) paired with the composer **Runtime** selector, manage your session-only PAT (`sessionStorage`), and encrypt `GEMINI_API_KEY`, `SECBOX_TARGET_TOKEN`, or `SPACE_API_TOKEN` in your browser (Curve25519 + Blake2b sealed box via `tweetnacl` + `blakejs`) straight into GitHub Actions Secrets.
 
 ---
 
@@ -149,7 +150,7 @@ No local servers, VPNs, or ChatGPT integrations are required to run SecBox.
 2. Paste a repo slug or full GitHub URL into **`repo`** (for example, `ritvikindupuri/my-checkov-policies` or `https://github.com/ritvikindupuri/AssumeBound`).
 3. Leave everything else at defaults (`role: auto`, `target_ref` empty) and click **Run workflow**.
 4. Inspect the completed run's **`cyber-audit-reports-<repo>`** artifact for:
-   * `baseline-counts.json` & `baseline-top-findings.md` (Checkov, Trivy, Bandit, redacted Gitleaks commit hits, Semgrep)
+   * `baseline-counts.json`, `baseline-top-findings.md` & `runtime-probe.md` (Checkov, Trivy, Bandit, redacted Gitleaks commit hits, Semgrep, and live container probe)
    * `recent-commits.txt` (detected stacks, last 10 commits, and recent file changes)
    * `audit-<run>-<role>.md` (Gemini audit findings and `Verification Verdict`)
    * **Security → Code scanning** alerts (`latest.sarif`)
@@ -182,8 +183,13 @@ Add custom rules under `rules/` so both `cyber-range.yml` (regression) and `cybe
 docker build -t cyber-toolbox:latest -f docker/Dockerfile.cyber-toolbox docker
 pip install pyyaml requests
 
-# Full deterministic offline suite (Checkov, Trivy, Bandit, Gitleaks --redact, Semgrep)
+# Full deterministic offline suite (Checkov, Trivy, Bandit, Gitleaks --redact, Semgrep) + container runtime probe
 python3 runner/static_scan.py --workspace /path/to/repo --out-dir reports --label baseline
+python3 runner/runtime_probe.py --workspace /path/to/repo --out-dir reports --backend docker
+
+# Or isolate inside a self-hosted perplexityai/SPACE Firecracker microVM
+export SPACE_API_URL="https://space.internal:8080"
+python3 sandboxes/sandbox_ctl.py run-once --backend space --cmd "id && capsh --print" --workspace /path/to/repo
 
 # Run autonomous runner or Rule & Sandbox Self-Test locally
 export GEMINI_API_KEY="your-key"

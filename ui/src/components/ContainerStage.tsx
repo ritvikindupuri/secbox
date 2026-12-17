@@ -76,7 +76,9 @@ export function ContainerStage({ run, jobs, linkedSession }: ContainerStageProps
             <div className="kasm-chrome-left">
               <span className={`kasm-led ${isFinished ? "led-done" : "led-live"}`} />
               <span className="mono" style={{ fontSize: "12px", color: "#f4f4f5" }}>
-                cyber-toolbox:latest
+                {linkedSession?.runtime === "space"
+                  ? "SPACE · Firecracker microVM"
+                  : "cyber-toolbox:latest · Docker"}
               </span>
             </div>
             <div className="kasm-chrome-right">

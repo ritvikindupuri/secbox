@@ -62,6 +62,11 @@ on:
         required: false
         default: ""
         type: string
+      runtime_backend:
+        description: "Runtime sandbox backend for live isolation probe (docker or space)"
+        required: false
+        default: "docker"
+        type: string
 
 permissions:
   contents: write
@@ -333,6 +338,13 @@ jobs:
             --out-dir reports \
             --label baseline \
             --paths "${TARGET_PATHS}"
+          SPACE_API_URL="${{ vars.SPACE_API_URL || '' }}" \
+          SPACE_API_TOKEN="${{ secrets.SPACE_API_TOKEN || '' }}" \
+          SPACE_TEMPLATE="${{ vars.SPACE_TEMPLATE || 'cyber-toolbox:latest' }}" \
+          python3 runner/runtime_probe.py \
+            --workspace "${SCAN_WORKSPACE}" \
+            --out-dir reports \
+            --backend "${{ inputs.runtime_backend || 'docker' }}"
 
       - name: Run autonomous remediation with Before/After verification
         env:

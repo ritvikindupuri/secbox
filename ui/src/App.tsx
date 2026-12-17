@@ -132,6 +132,7 @@ export default function App() {
   const [targetRef, setTargetRef] = useState("");
   const [targetPaths, setTargetPaths] = useState("");
   const [role, setRole] = useState("auto");
+  const [runtimeBackend, setRuntimeBackend] = useState<"docker" | "space">("docker");
   const [dryRun, setDryRun] = useState(false);
   const [showInstructions, setShowInstructions] = useState(false);
   const [userRepos, setUserRepos] = useState<GitHubRepo[]>([]);
@@ -177,6 +178,11 @@ export default function App() {
   const [showTargetToken, setShowTargetToken] = useState(false);
   const [geminiSecretMeta, setGeminiSecretMeta] = useState<RepoSecretMeta | null>(null);
   const [targetTokenMeta, setTargetTokenMeta] = useState<RepoSecretMeta | null>(null);
+  const [spaceTokenInput, setSpaceTokenInput] = useState("");
+  const [showSpaceToken, setShowSpaceToken] = useState(false);
+  const [spaceTokenMeta, setSpaceTokenMeta] = useState<RepoSecretMeta | null>(null);
+  const [spaceApiUrl, setSpaceApiUrl] = useState("");
+  const [spaceTemplate, setSpaceTemplate] = useState("cyber-toolbox:latest");
   const [primaryModel, setPrimaryModel] = useState("gemini-3.8-flash");
 
   const activeTarget = useMemo(
@@ -273,23 +279,30 @@ export default function App() {
             setControlPlane(matchedFork);
           }
 
-          const [runsData, fleetVal, modelVal, wf, gkMeta, ttMeta] = await Promise.all([
-            client.listRuns(activeOwner, activeRepo, 25).catch(() => [] as WorkflowRun[]),
-            client.getVariable(activeOwner, activeRepo, "SECBOX_TARGET_REPOS"),
-            client.getVariable(activeOwner, activeRepo, "GEMINI_MODEL"),
-            client.getFile(activeOwner, activeRepo, ".github/workflows/cyber-audit.yml"),
-            client.getSecretMeta(activeOwner, activeRepo, "GEMINI_API_KEY"),
-            client.getSecretMeta(activeOwner, activeRepo, "SECBOX_TARGET_TOKEN"),
-          ]);
+          const [runsData, fleetVal, modelVal, spaceUrlVal, spaceTplVal, wf, gkMeta, ttMeta, stMeta] =
+            await Promise.all([
+              client.listRuns(activeOwner, activeRepo, 25).catch(() => [] as WorkflowRun[]),
+              client.getVariable(activeOwner, activeRepo, "SECBOX_TARGET_REPOS"),
+              client.getVariable(activeOwner, activeRepo, "GEMINI_MODEL"),
+              client.getVariable(activeOwner, activeRepo, "SPACE_API_URL"),
+              client.getVariable(activeOwner, activeRepo, "SPACE_TEMPLATE"),
+              client.getFile(activeOwner, activeRepo, ".github/workflows/cyber-audit.yml"),
+              client.getSecretMeta(activeOwner, activeRepo, "GEMINI_API_KEY"),
+              client.getSecretMeta(activeOwner, activeRepo, "SECBOX_TARGET_TOKEN"),
+              client.getSecretMeta(activeOwner, activeRepo, "SPACE_API_TOKEN"),
+            ]);
           setRuns(runsData);
           setFleetRepos(parseTargetReposVar(fleetVal || ""));
           if (modelVal) setPrimaryModel(modelVal);
+          if (spaceUrlVal !== null) setSpaceApiUrl(spaceUrlVal);
+          if (spaceTplVal) setSpaceTemplate(spaceTplVal);
           setWorkflowSha(wf.sha);
           setWorkflowText(wf.text);
           const currentCron = extractCronFromWorkflowYaml(wf.text);
           if (currentCron) setCronInput(currentCron);
           setGeminiSecretMeta(gkMeta);
           setTargetTokenMeta(ttMeta);
+          setSpaceTokenMeta(stMeta);
         } catch (authErr) {
           setViewerLogin("");
           setBanner({
@@ -513,6 +526,7 @@ export default function App() {
         target_ref: targetRef.trim(),
         target_paths: targetPaths.trim(),
         role: effectiveRole,
+        runtime_backend: runtimeBackend,
         dry_run: dryRun ? "true" : "false",
         task_prompt: combinedPrompt,
       });
@@ -526,6 +540,7 @@ export default function App() {
         ref: targetRef.trim(),
         paths: targetPaths.trim(),
         dryRun,
+        runtime: runtimeBackend,
         dispatchedAt: new Date().toISOString(),
       };
       setSessions((prev) => [record, ...prev]);
@@ -683,6 +698,29 @@ export default function App() {
       });
     } catch (e) {
       setBanner({ kind: "error", text: e instanceof Error ? e.message : "Failed to save model variables" });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleSaveSpaceConfig() {
+    if (!token.trim()) {
+      setBanner({ kind: "error", text: "Verify your GitHub PAT first (requires Variables: Read & write)." });
+      return;
+    }
+    setSaving(true);
+    setBanner(null);
+    try {
+      await client.saveVariable(owner, repo, "SPACE_API_URL", spaceApiUrl.trim());
+      await client.saveVariable(owner, repo, "SPACE_TEMPLATE", spaceTemplate.trim() || "cyber-toolbox:latest");
+      setBanner({
+        kind: "ok",
+        text: spaceApiUrl.trim()
+          ? `Saved SPACE_API_URL and SPACE_TEMPLATE=${spaceTemplate.trim() || "cyber-toolbox:latest"}.`
+          : "Cleared SPACE_API_URL (SPACE Firecracker backend disabled until configured).",
+      });
+    } catch (e) {
+      setBanner({ kind: "error", text: e instanceof Error ? e.message : "Failed to save SPACE variables" });
     } finally {
       setSaving(false);
     }
@@ -1093,6 +1131,20 @@ export default function App() {
                     />
                     <span className="tip-bubble" role="tooltip">
                       Comma-separated folders or files inside the repo to scan (leave blank for entire repo, e.g. terraform,docker).
+                    </span>
+                  </label>
+
+                  <label className="inline-ctrl tip-wrap">
+                    <span className="tip-label">Runtime</span>
+                    <select
+                      value={runtimeBackend}
+                      onChange={(e) => setRuntimeBackend(e.target.value as "docker" | "space")}
+                    >
+                      <option value="docker">Docker (--network none)</option>
+                      <option value="space">SPACE Firecracker VM</option>
+                    </select>
+                    <span className="tip-bubble" role="tooltip">
+                      Docker runs air-gapped containers on GitHub Actions; SPACE MicroVM routes live container probes to your self-hosted Firecracker server via SPACE_API_URL.
                     </span>
                   </label>
 
@@ -1512,6 +1564,80 @@ export default function App() {
               <button type="button" className="btn btn-primary" onClick={() => void handleSaveModels()} disabled={saving}>
                 Save Model
               </button>
+            </section>
+
+            <section className="settings-section">
+              <h2>Self-Hosted Firecracker MicroVMs (perplexityai/SPACE)</h2>
+              <p className="settings-desc">
+                Optional hardware-isolated execution via{" "}
+                <a href="https://github.com/perplexityai/SPACE" target="_blank" rel="noreferrer">
+                  perplexityai/SPACE
+                </a>{" "}
+                (requires a self-hosted x86_64 Linux KVM + Btrfs runner). Leave blank to keep default Docker sandboxes.
+              </p>
+
+              <div className="field-row">
+                <div className="field">
+                  <label htmlFor="space-api-url">SPACE_API_URL</label>
+                  <input
+                    id="space-api-url"
+                    className="input mono"
+                    type="url"
+                    value={spaceApiUrl}
+                    onChange={(e) => setSpaceApiUrl(e.target.value)}
+                    placeholder="https://space.internal:8080"
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="space-template">SPACE_TEMPLATE</label>
+                  <input
+                    id="space-template"
+                    className="input mono"
+                    type="text"
+                    value={spaceTemplate}
+                    onChange={(e) => setSpaceTemplate(e.target.value)}
+                    placeholder="cyber-toolbox:latest"
+                  />
+                </div>
+              </div>
+              <button type="button" className="btn btn-primary" onClick={() => void handleSaveSpaceConfig()} disabled={saving}>
+                Save SPACE Variables
+              </button>
+
+              <div className="field" style={{ marginTop: 18 }}>
+                <label htmlFor="space-api-token">
+                  SPACE_API_TOKEN{" "}
+                  <span className="hint">
+                    ({spaceTokenMeta ? "Encrypted in Actions Secrets" : "Optional bearer token"})
+                  </span>
+                </label>
+                <div className="input-group">
+                  <input
+                    id="space-api-token"
+                    className="input mono"
+                    type={showSpaceToken ? "text" : "password"}
+                    value={spaceTokenInput}
+                    onChange={(e) => setSpaceTokenInput(e.target.value)}
+                    placeholder="Bearer token for SPACE control plane"
+                    autoComplete="off"
+                  />
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => setShowSpaceToken((v) => !v)}
+                  >
+                    {showSpaceToken ? "Hide" : "Show"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => void handleSaveSecret("SPACE_API_TOKEN", spaceTokenInput, setSpaceTokenInput)}
+                    disabled={saving || !spaceTokenInput.trim()}
+                  >
+                    Encrypt & Save
+                  </button>
+                </div>
+              </div>
             </section>
           </div>
         )}

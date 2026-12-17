@@ -12,12 +12,13 @@ Autonomous remediation agents inspect untrusted source repositories, IaC manifes
    - `runner/overnight_runner.py`, `runner/static_scan.py`, and CI credentials (`GEMINI_API_KEY`, `GITHUB_TOKEN`) execute only on the trusted CI runner host.
    - Untrusted repositories are mounted read-only (`/workspace:ro`) during static scans and never executed directly on the runner OS.
 
-2. **Hardened Ephemeral Sandboxes (`sandboxes/sandbox_ctl.py` & `runner/static_scan.py`)**
+2. **Hardened Ephemeral Sandboxes (`sandboxes/sandbox_ctl.py`, `sandboxes/space_client.py` & `runner/static_scan.py`)**
    - Runs inside `cyber-toolbox:latest` as unprivileged user `analyst` (`UID 1001`).
    - Enforces `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, `--pids-limit=256`, `--memory=2g`, `--cpus=2`.
    - Uses `--network none` for all static scanning, AI/MCP inspection, and rule self-test capability verification (zero network egress).
    - Mounts shared Detection-as-Code policies read-only at `/rules:ro`.
-   - Supports optional hardware-virtualized KVM VMs via Incus when `/dev/kvm` exists on self-hosted Linux runners.
+   - Supports optional hardware-virtualized KVM VMs via Incus when `/dev/kvm` exists on self-hosted Linux runners, or self-hosted `perplexityai/SPACE` Firecracker microVMs (`--backend space`, `/v1/sandboxes`, `:suspend`/`:wake`, `/v1/sandboxes/{id}/sessions`) when `SPACE_API_URL` is configured.
+   - `runner/runtime_probe.py` audits Dockerfile/Compose/K8s manifests (`inspect_container_manifests()`) and verifies live sandbox isolation (`uid != 0`, `CapEff == 0`, absent `docker.sock`, egress block, read-only `/workspace`) into `reports/runtime-probe.json` and `reports/runtime-probe.md`.
 
 3. **Authorized Scope Gate (`agents/scope.yaml`)**
    - `is_target_authorized()` validates every task target against `agents/scope.yaml` before launching any model or tool.
@@ -128,15 +129,17 @@ python3 runner/cyber_range.py --domain all --mode deterministic-only
 
 ## 6. Repository File Reference
 
-* `ui/`: Local client-side React + TypeScript + Vite Container Security Console (`http://localhost:5173`) featuring a `Targets` sidebar, isolated `sbx-*` ephemeral sandbox launcher with a live Kasm-style provisioning viewport & command stream (`ContainerStage`), individual/bulk run deletion, fleet/schedule editor, rule & sandbox self-test runner, `GEMINI_MODEL` configuration, and Curve25519 + Blake2b browser-encrypted GitHub Secrets setup (`tweetnacl` + `blakejs`).
+* `ui/`: Local client-side React + TypeScript + Vite Container Security Console (`http://localhost:5173`) featuring a `Targets` sidebar, isolated `sbx-*` ephemeral sandbox launcher with `Docker` or `SPACE Firecracker VM` runtime selection, live Kasm-style provisioning viewport & command stream (`ContainerStage`), individual/bulk run deletion, fleet/schedule editor, rule & sandbox self-test runner, `GEMINI_MODEL` / `SPACE_*` configuration, and Curve25519 + Blake2b browser-encrypted GitHub Secrets setup (`tweetnacl` + `blakejs`).
 * `action.yml`: Reusable GitHub Composite Action for PR/CI offline sandbox scanning.
 * `agents/targets.example.yaml`: Example company fleet repository list for nightly scheduled sweeps (`01:30 UTC`).
 * `runner/plan_targets.py`: Matrix planner resolving PR gates, pinned dispatches, `SECBOX_TARGET_REPOS`, `agents/targets.yaml`, and `secbox-task` Issues.
 * `runner/static_scan.py`: Offline Checkov, Trivy, Bandit, and Semgrep JSON runner + Before/After verifier.
+* `runner/runtime_probe.py`: Live container/SPACE microVM runtime assertions (`uid`, `CapEff`, `docker.sock`, egress, `/workspace:ro`) plus Dockerfile/Compose/K8s hardening checks.
 * `runner/overnight_runner.py`: Scope-checked remediation runner with worktrees, `--verify-fixes`, `--from-issues`, and draft PRs.
 * `runner/cyber_range.py`: Detection Rule & Sandbox Self-Test runner verifying `rules/` across Cloud, Container, and AI tracks against `labs/vulnerable-stack/`.
 * `runner/sarif_export.py`: Converts runner and action findings into SARIF 2.1.0.
-* `sandboxes/sandbox_ctl.py`: Hardened Docker (`--cap-drop=ALL`, `--network none`, `/rules:ro`) and Incus sandbox wrapper.
+* `sandboxes/sandbox_ctl.py`: Hardened Docker (`--cap-drop=ALL`, `--network none`, `/rules:ro`), Perplexity SPACE Firecracker (`--backend space`), and Incus sandbox wrapper.
+* `sandboxes/space_client.py`: Stdlib HTTP/SSE client for `perplexityai/SPACE` (`/v1/sandboxes`, `:suspend`, `:wake`, `/v1/sandboxes/{id}/sessions`, `/v1/operations/{id}`).
 * `rules/`: Shared Checkov, Semgrep, Falco, and YARA Detection-as-Code packs.
 * `.github/workflows/cyber-audit.yml`: PR gate, pinned target repo audit, and nightly Issue consumer.
 * `.github/workflows/cyber-range.yml`: Scheduled Detection Rule & Sandbox Self-Test workflow.

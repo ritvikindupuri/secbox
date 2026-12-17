@@ -21,6 +21,7 @@ export interface SandboxSessionRecord {
   ref: string;
   paths: string;
   dryRun: boolean;
+  runtime?: "docker" | "space";
   dispatchedAt: string;
   runId?: number;
 }
