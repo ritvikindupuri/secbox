@@ -30,21 +30,19 @@ Give SecBox a single GitHub repository (`owner/repo` or full URL). It clones the
 
 ## Key Capabilities
 
-* **One-Input Repo & Commit-History Auditing:**
-  Paste a single `owner/repo` or `https://github.com/...` URL in GitHub Actions. SecBox clones the repository, detects Cloud, Container, AI/MCP, and CI stacks (`role=auto`), extracts the last 10 commits + recent file diffs, scans full commit history with `Gitleaks --redact` for leaked credentials, and outputs a unified security report.
-* **Air-Gapped Sandbox Execution:**
-  Every deterministic scanner (`Checkov`, `Trivy`, `Bandit`, `Gitleaks`, and offline `Semgrep`) runs inside `cyber-toolbox:latest` as unprivileged `analyst` (`UID 1001`) with `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, `--network none`, and zero Docker socket access.
-* **Stack-Aware Security Tracks:**
-  Rather than running blind scans, `detect_repo_profile()` inspects repository files and pairs each detected stack with dedicated rules and Gemini audit context:
-  * **Cloud & IaC (`Terraform`, `IAM`, `Bicep`, cloud policies):** Scanned with **Checkov** (+ custom AWS/IAM YAML policies) and **Trivy** (`config`).
-  * **Containers & Kubernetes (`Dockerfiles`, `Compose`, `K8s` manifests):** Scanned with **Trivy**, **Checkov** (`docker.sock` / privilege checks), and **Falco 0.35+** runtime policies.
-  * **AI, Code & Secrets (`Python`, `MCP`, CI workflows, git commit history):** Scanned with **Semgrep** (offline AI/MCP rules), **Bandit**, **YARA**, and **Gitleaks `--redact`** across commits.
-* **Single-Model Gemini Analysis & Before/After Verification:**
-  Uses your configured `GEMINI_MODEL` (`gemini-4-hydrogen` by default) via single-shot analysis for read-only repository audits or isolated Git worktree patching (`--auto-pr`) on `secbox`, re-running the offline scanner suite post-patch and blocking Draft PRs on `REGRESSION`.
-* **Nightly Fleet Sweeps & Issue Queue (`01:30 UTC`):**
-  Configure `SECBOX_TARGET_REPOS` or `agents/targets.yaml` once to automatically audit a list of company repositories every night in parallel, plus drain trusted open `secbox-task` GitHub Issues.
-* **Shared Detection-as-Code (`rules/`) + Scheduled Rule Self-Test (`02:00 UTC`):**
-  Custom Checkov, Semgrep, Falco 0.35+, and YARA rules live in `rules/` and are verified on schedule against isolated practice fixtures (`labs/vulnerable-stack/`), confirming rule hits and container capability drops (`CapEff: 0`) without mixing fixtures into real repository reports.
+* **One-Input Audits & Local Control Console:** Audit any public or private repository from the local console (`http://localhost:5173`) or a single workflow input (`owner/repo` or URL), with live container provisioning telemetry and automated commit-history checks.
+* **Air-Gapped Sandbox Isolation:** Untrusted repositories run inside ephemeral, non-root `--network none` Docker containers (`cyber-toolbox:latest`) that drop all Linux capabilities and shred temporary workspaces on exit.
+* **2-Pass AI Threat Correlation & Verified Fixes:** Combines deterministic scanner baselines with repo-aware Gemini reasoning (`GEMINI_MODEL`) to trace cross-file privilege escalation, craft Focus-tailored audit plans, and verify patches **Before vs. After** so regressions never become Draft PRs.
+* **Company Fleet Automation & GitHub-Native Reporting:** Audits multiple repositories in parallel on a configurable schedule (`01:30 UTC`), consumes `secbox-task` issues, and delivers SARIF 2.1.0 alerts directly to GitHub Code Scanning.
+* **Scheduled Rule & Sandbox Self-Test:** Independently verifies shared Detection-as-Code rules (`rules/`) and container isolation guarantees at `02:00 UTC` without polluting production repository reports.
+
+### Stack-Aware Security Coverage
+
+| Domain | Scope Inspected | Engines & Rule Packs |
+| :--- | :--- | :--- |
+| **Cloud & IaC** | Terraform, Bicep, wildcard IAM roles, storage & ingress policies | Checkov (+ custom YAML policies), Trivy (`config`) |
+| **Containers & K8s** | Dockerfiles, non-root users, Linux capabilities, `docker.sock`, K8s manifests | Trivy, Checkov, Falco 0.35+ runtime rules |
+| **AI, Code & Secrets** | MCP/LLM tool handlers, shell/path risks, prompt injection, git commit secrets | Semgrep (offline rules), Bandit, YARA, Gitleaks (`--redact`) |
 
 ---
 
@@ -60,7 +58,7 @@ Give SecBox a single GitHub repository (`owner/repo` or full URL). It clones the
 
 1. **`1` Trigger the Audit or Launch Locally:** Run the **Local React Console** (`http://localhost:5173` via `cd ui && npm install && npm run dev`), choose a target, and click **Launch Sandbox** to stream container creation, scanning, and teardown live, or trigger via **GitHub Actions → Run workflow**, the nightly fleet timer (`01:30 UTC` / `8:30 PM EST`), Pull Requests, or optional `SecBox Dot`.
 2. **`2` Scope Check, Ephemeral Session Workspace & Stack Routing:** `agents/scope.yaml` verifies authorization, external repositories are cloned into a dedicated session directory (`${{ runner.temp }}/sandboxes/<session_id>/target-workspace`) with git history intact, recent commits (`recent-commits.txt`) are captured, and `detect_repo_profile()` routes the repository to its matching security tracks (`Cloud & IaC`, `Containers & K8s`, or `AI, Code & Secrets`).
-3. **`3` Build Container & Run Offline Scanners (Before):** SecBox builds `cyber-toolbox:latest` on an isolated bridge (`cyber-sandbox-net`), mounts the repository read-only inside an air-gapped `--network none --cap-drop=ALL` container alongside shared `rules/`, and runs `Checkov`, `Trivy`, `Bandit`, `Gitleaks --redact`, and offline `Semgrep`, generating `baseline-counts.json` and a compact `baseline-top-findings.md` digest.
+3. **`3` Pull/Build Container & Run Offline Scanners (Before):** SecBox pulls the prebuilt `cyber-toolbox:latest` image from GHCR (or builds with Buildx cache), mounts the repository read-only inside an air-gapped `--network none --cap-drop=ALL` container on `cyber-sandbox-net` alongside shared `rules/`, and runs `Checkov`, `Trivy`, `Bandit`, `Gitleaks --redact`, and offline `Semgrep`, generating `baseline-counts.json` and a compact `baseline-top-findings.md` digest.
 4. **`4` Gemini Security Analysis or Patching:** When `GEMINI_API_KEY` is configured:
    * On external repo audits, Gemini (`GEMINI_MODEL`) correlates the baseline digest, recent commits, and flagged source excerpts for the detected stack to deliver an evidence-backed audit report.
    * On `secbox` self-audits with `--auto-pr`, Gemini CLI works inside an isolated task Git worktree (`agent/<task-id>`) to draft code fixes.
