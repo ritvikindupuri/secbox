@@ -68,6 +68,7 @@ permissions:
   issues: write
   pull-requests: write
   security-events: write
+  packages: read
 
 jobs:
   plan:
@@ -115,27 +116,53 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Set up Node.js (for Gemini CLI)
+      - name: Set up Node.js (for self-audit Gemini CLI)
+        if: matrix.mode != 'pr' && (matrix.target_repo == '' || matrix.target_repo == github.repository)
         uses: actions/setup-node@v4
         with:
           node-version: "22"
 
       - name: Install Python dependencies
-        run: python -m pip install --upgrade pip pyyaml requests
+        run: python -m pip install --quiet pyyaml requests
 
-      - name: Build hardened cyber-toolbox container
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Pull cached hardened cyber-toolbox container
+        id: pull-toolbox
+        env:
+          REGISTRY_IMAGE: ghcr.io/${{ github.repository }}/cyber-toolbox:latest
         run: |
           docker network create --driver bridge --opt com.docker.network.bridge.enable_icc=false cyber-sandbox-net || true
-          docker build -t cyber-toolbox:latest -f docker/Dockerfile.cyber-toolbox docker
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin >/dev/null 2>&1 || true
+          if docker pull "${REGISTRY_IMAGE}" >/dev/null 2>&1; then
+            docker tag "${REGISTRY_IMAGE}" cyber-toolbox:latest
+            echo "pulled=true" >> "$GITHUB_OUTPUT"
+            echo "Pulled prebuilt cyber-toolbox:latest from GHCR."
+          else
+            echo "pulled=false" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Install Gemini CLI (when GEMINI_API_KEY is configured on non-PR runs)
+      - name: Build hardened cyber-toolbox container (cache fallback)
+        if: steps.pull-toolbox.outputs.pulled != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: docker
+          file: docker/Dockerfile.cyber-toolbox
+          load: true
+          tags: cyber-toolbox:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Install Gemini CLI (self-audit patching only)
+        if: matrix.mode != 'pr' && (matrix.target_repo == '' || matrix.target_repo == github.repository)
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
-          if [ -n "${GEMINI_API_KEY}" ] && [ "${{ matrix.mode }}" != "pr" ]; then
+          if [ -n "${GEMINI_API_KEY}" ]; then
             npm install -g @google/gemini-cli
           else
-            echo "Skipping Gemini CLI install (PR gate mode or GEMINI_API_KEY unset)."
+            echo "Skipping Gemini CLI install (GEMINI_API_KEY unset)."
           fi
 
       - name: Provision ephemeral sandbox workspace

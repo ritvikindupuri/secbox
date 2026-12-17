@@ -310,7 +310,14 @@ export function deriveContainerTelemetry(
     steps.find((s) => s.name.toLowerCase().includes(needle.toLowerCase()));
 
   const checkoutStep = findStep("checkout secbox control plane");
-  const buildStep = findStep("build hardened cyber-toolbox container");
+  const pullStep = findStep("pull cached hardened cyber-toolbox");
+  const fallbackBuildStep = findStep("build hardened cyber-toolbox container");
+  const buildStep =
+    fallbackBuildStep &&
+    fallbackBuildStep.status !== "queued" &&
+    fallbackBuildStep.conclusion !== "skipped"
+      ? fallbackBuildStep
+      : pullStep || fallbackBuildStep;
   const provStep = findStep("provision ephemeral") || findStep("resolve and checkout");
   const scanStep = findStep("deterministic before-scan");
   const agentStep = findStep("autonomous remediation");
