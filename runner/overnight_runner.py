@@ -116,15 +116,9 @@ def notify_phone(title: str, message: str, priority: str = "default") -> None:
 
 
 def _gemini_model_candidates() -> list[str]:
-    """Return primary model followed by distinct fallback models for daily quota resilience."""
+    """Return the configured Gemini model (`GEMINI_MODEL`)."""
     primary = os.environ.get("GEMINI_MODEL", "gemini-4-hydrogen").strip() or "gemini-4-hydrogen"
-    raw_fallbacks = os.environ.get("GEMINI_FALLBACK_MODELS", "gemini-3.8-flash,gemini-3.5-flash-lite")
-    models = [primary] + [m.strip() for m in raw_fallbacks.split(",") if m.strip()]
-    seen: list[str] = []
-    for m in models:
-        if m not in seen:
-            seen.append(m)
-    return seen
+    return [primary]
 
 
 def build_agent_command(agent: str, full_prompt: str, model_override: str | None = None) -> list[str]:
@@ -472,8 +466,6 @@ def run_task(
                     or "no longer available" in combined.lower()
                     or "code: 404" in combined.lower()
                 ):
-                    if idx + 1 < len(models):
-                        print(f"[warn] Model `{model_name}` unavailable/quota-exhausted; falling back to `{models[idx + 1]}`...", file=sys.stderr)
                     break
                 if attempt == 0 and ("429" in combined or "rate-limit" in combined.lower()):
                     print(f"[warn] Task `{task_id}` hit 429 TPM rate limit; retrying once after 62s...", file=sys.stderr)
@@ -489,12 +481,12 @@ def run_task(
         status = "done" if cli_rc == 0 else "failed"
 
         if status != "done" and agent == "gemini" and api_key:
-            print(f"[warn] Waiting 15s then falling back to single-shot Gemini REST after CLI exit {cli_rc}...", file=sys.stderr)
+            print(f"[warn] Retrying via single-shot Gemini REST after CLI exit {cli_rc}...", file=sys.stderr)
             time.sleep(15)
             direct = _gemini_direct_generate(prompt, [m for m in models if m], api_key)
             if direct is not None:
-                fb_model, fb_text = direct
-                out_text = f"> Note: Generated via single-shot `{fb_model}` fallback after CLI error.\n\n{fb_text}"
+                model_used, rest_text = direct
+                out_text = f"> Note: Generated via single-shot `{model_used}` REST invocation.\n\n{rest_text}"
                 status = "done"
 
     if status != "done":

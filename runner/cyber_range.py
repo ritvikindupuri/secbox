@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Autonomous 6-Agent Purple-Team Cyber Range runner.
+"""Detection Rule & Sandbox Self-Test runner.
 
-Runs isolated attack-and-defense drills across Cloud, Container, and AI/MCP
-domains using labs/vulnerable-stack/ ONLY inside this dedicated training range.
-Never mixes training fixtures into production repository audits.
+Runs isolated verification checks across Cloud & IaC, Containers & K8s, and
+AI/MCP & Code tracks using labs/vulnerable-stack/ fixtures ONLY inside this
+self-test runner. Never mixes practice fixtures into real repository audits.
 """
 
 from __future__ import annotations
@@ -194,17 +194,17 @@ def run_range(
 
         report_rel = f"reports/cyber-range/drill-{scenario.domain}.md"
         report_md = (
-            f"# Cyber Range Drill: {scenario.domain.upper()} (`{scenario.role}`)\n\n"
+            f"# Detection Rule Self-Test: {scenario.domain.upper()} (`{scenario.role}`)\n\n"
             f"- **Timestamp:** `{datetime.now(timezone.utc).isoformat()}`\n"
             f"- **Lab Target:** `{scenario.lab_subdir}`\n"
             f"- **Detection Hits:** `{sum(signal_hits.values())}/{len(signal_hits)}`\n"
             + (f"- **Sandbox Guardrail Verified:** `{guardrail_ok}`\n" if guardrail_ok is not None else "")
-            + f"- **Agent Drill Status:** `{agent_status}`\n\n"
+            + f"- **Self-Test Status:** `{agent_status}`\n\n"
             f"## Signal Matrix\n\n"
             + "\n".join(f"- `{k}`: `{'DETECTED' if v else 'MISSED'}`" for k, v in signal_hits.items())
             + f"\n\n## Deterministic Scanner Output\n\n```\n{scan_out}\n```\n"
             + (f"\n## Guardrail Verification (`{scenario.guardrail_cmd}`)\n\n```\n{guardrail_out}\n```\n" if guardrail_out else "")
-            + f"\n## 6-Agent Remediation & Detection Output\n\n{agent_out}\n"
+            + f"\n## Verification Output\n\n{agent_out}\n"
         )
         (INFRA_DIR / report_rel).write_text(report_md, encoding="utf-8")
 
@@ -245,13 +245,13 @@ def run_range(
     (RANGE_REPORTS_DIR / "scorecard.json").write_text(json.dumps(scorecard, indent=2), encoding="utf-8")
 
     lines = [
-        "# SecBox 6-Agent Cyber Range Scorecard",
+        "# SecBox Rule & Sandbox Self-Test Scorecard",
         "",
         f"- **Generated (UTC):** `{scorecard['generated_at']}`",
         f"- **Mode:** `{mode}` (`dry_run={dry_run}`)",
         f"- **Overall Detection Coverage:** `{detected_signals}/{total_signals}` (`{score_pct}%`)",
         "",
-        "| Domain | Role | Signals Detected | Guardrail Check | Agent Status | Report |",
+        "| Track | Focus | Signals Detected | Guardrail Check | Status | Report |",
         "| :--- | :--- | :--- | :--- | :--- | :--- |",
     ]
     for item in drill_results:
@@ -268,14 +268,14 @@ def run_range(
 
     if not dry_run:
         notify_phone(
-            "SecBox Cyber Range Scorecard",
-            f"Detection coverage: {detected_signals}/{total_signals} ({score_pct}%) across domain={domain}.",
+            "SecBox Rule Self-Test Scorecard",
+            f"Detection coverage: {detected_signals}/{total_signals} ({score_pct}%) across track={domain}.",
         )
     return scorecard
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="SecBox Autonomous 6-Agent Cyber Range Runner")
+    parser = argparse.ArgumentParser(description="SecBox Detection Rule & Sandbox Self-Test Runner")
     parser.add_argument("--domain", default="all", choices=["all", "cloud", "container", "ai"])
     parser.add_argument("--mode", default="full-agent-drill", choices=["full-agent-drill", "deterministic-only"])
     parser.add_argument("--agent", default="gemini", choices=["gemini", "agy"])

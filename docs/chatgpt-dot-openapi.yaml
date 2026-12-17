@@ -3,7 +3,7 @@ info:
   title: SecBox — ChatGPT Dot Orchestrator
   description: >
     Allows a ChatGPT Custom GPT ("Dot") to orchestrate SecBox in natural language:
-    trigger pinned audits and Cyber Range drills, inspect runs and open PRs across repos,
+    trigger pinned audits and rule self-tests, inspect runs and open PRs across repos,
     update target fleet variables and cron schedules, and open onboarding PRs adding
     automated SecBox PR checks to target repositories.
   version: 1.1.0
@@ -70,8 +70,8 @@ paths:
           description: Workflow run queued
   /repos/{owner}/{repo}/actions/workflows/cyber-range.yml/dispatches:
     post:
-      operationId: triggerCyberRange
-      summary: Trigger a 6-agent Purple-Team Cyber Range training drill
+      operationId: triggerRuleSelfTest
+      summary: Trigger the Detection Rule & Sandbox Self-Test workflow
       parameters:
         - name: owner
           in: path
@@ -110,7 +110,7 @@ paths:
                       default: full-agent-drill
       responses:
         "204":
-          description: Cyber range drill queued
+          description: Rule self-test queued
   /repos/{owner}/{repo}/actions/runs:
     get:
       operationId: listAuditRuns

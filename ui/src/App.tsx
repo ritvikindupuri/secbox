@@ -145,7 +145,6 @@ export default function App() {
   const [geminiSecretMeta, setGeminiSecretMeta] = useState<RepoSecretMeta | null>(null);
   const [targetTokenMeta, setTargetTokenMeta] = useState<RepoSecretMeta | null>(null);
   const [primaryModel, setPrimaryModel] = useState("gemini-4-hydrogen");
-  const [fallbackModels, setFallbackModels] = useState("gemini-3.8-flash,gemini-3.5-flash-lite");
 
   const activeTarget = useMemo(
     () => targets.find((t) => t.id === activeTargetId) || targets[0],
@@ -177,12 +176,11 @@ export default function App() {
 
       if (token.trim()) {
         try {
-          const [viewer, repos, fleetVal, modelVal, fbVal, wf, gkMeta, ttMeta] = await Promise.all([
+          const [viewer, repos, fleetVal, modelVal, wf, gkMeta, ttMeta] = await Promise.all([
             client.getViewer(),
             client.listUserRepos(),
             client.getVariable(owner, repo, "SECBOX_TARGET_REPOS"),
             client.getVariable(owner, repo, "GEMINI_MODEL"),
-            client.getVariable(owner, repo, "GEMINI_FALLBACK_MODELS"),
             client.getFile(owner, repo, ".github/workflows/cyber-audit.yml"),
             client.getSecretMeta(owner, repo, "GEMINI_API_KEY"),
             client.getSecretMeta(owner, repo, "SECBOX_TARGET_TOKEN"),
@@ -191,7 +189,6 @@ export default function App() {
           setUserRepos(repos);
           setFleetRepos(parseTargetReposVar(fleetVal || ""));
           if (modelVal) setPrimaryModel(modelVal);
-          if (fbVal) setFallbackModels(fbVal);
           setWorkflowSha(wf.sha);
           setWorkflowText(wf.text);
           const currentCron = extractCronFromWorkflowYaml(wf.text);
@@ -514,10 +511,9 @@ export default function App() {
     setBanner(null);
     try {
       await client.saveVariable(owner, repo, "GEMINI_MODEL", primaryModel.trim());
-      await client.saveVariable(owner, repo, "GEMINI_FALLBACK_MODELS", fallbackModels.trim());
       setBanner({
         kind: "ok",
-        text: `Updated model chain: ${primaryModel.trim()} -> ${fallbackModels.trim()}.`,
+        text: `Saved GEMINI_MODEL=${primaryModel.trim()}.`,
       });
     } catch (e) {
       setBanner({ kind: "error", text: e instanceof Error ? e.message : "Failed to save model variables" });
@@ -1031,7 +1027,7 @@ export default function App() {
 
             <section className="settings-section">
               <div className="field-row" style={{ marginBottom: 6 }}>
-                <h2>Detection Rules &amp; Cyber Range</h2>
+                <h2>Detection Rules &amp; Sandbox Self-Test</h2>
                 <button type="button" className="btn btn-xs" onClick={() => void handleRunRange()} disabled={saving}>
                   Run Self-Test
                 </button>
@@ -1177,13 +1173,13 @@ export default function App() {
             </section>
 
             <section className="settings-section">
-              <h2>AI Model &amp; Failover Chain</h2>
+              <h2>AI Model Configuration</h2>
               <p className="settings-desc">
-                Stored in GitHub Actions Variables (<code>GEMINI_MODEL</code> and <code>GEMINI_FALLBACK_MODELS</code>).
+                Stored in the GitHub Actions repository variable <code>GEMINI_MODEL</code>.
               </p>
 
               <div className="field">
-                <label>Primary Model</label>
+                <label>Model (<code>GEMINI_MODEL</code>)</label>
                 <div className="input-group">
                   <select
                     className="select mono"
@@ -1209,18 +1205,8 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="field">
-                <label>Fallback Models (comma-separated)</label>
-                <input
-                  className="input mono"
-                  value={fallbackModels}
-                  onChange={(e) => setFallbackModels(e.target.value)}
-                  placeholder="gemini-3.8-flash,gemini-3.5-flash-lite"
-                />
-              </div>
-
               <button type="button" className="btn btn-primary" onClick={() => void handleSaveModels()} disabled={saving}>
-                Save Model Config
+                Save Model
               </button>
             </section>
           </div>

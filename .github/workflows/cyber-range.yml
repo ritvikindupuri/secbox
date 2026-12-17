@@ -1,4 +1,4 @@
-name: Nightly 6-Agent Cyber Range
+name: Scheduled Rule & Sandbox Self-Test
 
 on:
   pull_request:
@@ -8,12 +8,12 @@ on:
       - "runner/cyber_range.py"
       - ".github/workflows/cyber-range.yml"
   schedule:
-    # Runs nightly at 02:00 UTC for Detection-as-Code regression and 6-agent Cyber Range drills
+    # Runs at 02:00 UTC for Detection-as-Code rule and sandbox self-tests
     - cron: "0 2 * * *"
   workflow_dispatch:
     inputs:
       domain:
-        description: "Attack drill domain (all, cloud, container, ai)"
+        description: "Self-test track (all, cloud, container, ai)"
         required: false
         default: "all"
         type: choice
@@ -23,7 +23,7 @@ on:
           - container
           - ai
       mode:
-        description: "Drill mode (full-agent-drill or deterministic-only)"
+        description: "Verification mode (full-agent-drill or deterministic-only)"
         required: false
         default: "full-agent-drill"
         type: choice
@@ -36,12 +36,12 @@ permissions:
   security-events: write
 
 jobs:
-  cyber-range:
+  rule-self-test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
     steps:
-      - name: Checkout SecBox cyber range
+      - name: Checkout SecBox rule self-test
         uses: actions/checkout@v4
 
       - name: Set up Python
@@ -69,10 +69,10 @@ jobs:
           if [ -n "${GEMINI_API_KEY}" ] && [ "${{ inputs.mode }}" != "deterministic-only" ]; then
             npm install -g @google/gemini-cli
           else
-            echo "Running deterministic cyber range drills only."
+            echo "Running deterministic rule self-tests only."
           fi
 
-      - name: Run 6-Agent Purple-Team Cyber Range drills
+      - name: Run Detection Rule & Sandbox Self-Test
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-4-hydrogen' }}
@@ -89,15 +89,15 @@ jobs:
             --mode "${MODE}" \
             --agent gemini
 
-      - name: Upload Cyber Range SARIF
+      - name: Upload Self-Test SARIF
         if: always() && hashFiles('reports/cyber-range/latest.sarif') != ''
         continue-on-error: true
         uses: github/codeql-action/upload-sarif@v3
         with:
           sarif_file: reports/cyber-range/latest.sarif
-          category: secbox-cyber-range
+          category: secbox-rule-self-test
 
-      - name: Upload Cyber Range scorecards and patches
+      - name: Upload Self-Test scorecards and patches
         if: always()
         uses: actions/upload-artifact@v4
         with:
