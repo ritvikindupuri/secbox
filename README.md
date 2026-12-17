@@ -58,7 +58,7 @@ Give SecBox a single GitHub repository (`owner/repo` or full URL). It clones the
 
 #### Main Audit Pipeline (`1` to `6`)
 
-1. **`1` Trigger the Audit or Launch From the Web Console:** Launch an ephemeral container session directly from the **React Container Console** (`https://ritvikindupuri.github.io/secbox/`) by choosing a target and clicking **Launch Sandbox** (streaming container creation, scanning, and teardown live), start a run via **GitHub Actions → Run workflow**, let the nightly fleet timer (`01:30 UTC` / `8:30 PM EST`) sweep your configured repositories, open a Pull Request on `secbox`, or optionally trigger runs via `SecBox Dot`.
+1. **`1` Trigger the Audit or Launch Locally:** Run the **Local React Console** (`http://localhost:5173` via `cd ui && npm install && npm run dev`), choose a target, and click **Launch Sandbox** to stream container creation, scanning, and teardown live, or trigger via **GitHub Actions → Run workflow**, the nightly fleet timer (`01:30 UTC` / `8:30 PM EST`), Pull Requests, or optional `SecBox Dot`.
 2. **`2` Scope Check, Ephemeral Session Workspace & Stack Routing:** `agents/scope.yaml` verifies authorization, external repositories are cloned into a dedicated session directory (`${{ runner.temp }}/sandboxes/<session_id>/target-workspace`) with git history intact, recent commits (`recent-commits.txt`) are captured, and `detect_repo_profile()` routes the repository to its matching security tracks (`Cloud & IaC`, `Containers & K8s`, or `AI, Code & Secrets`).
 3. **`3` Build Container & Run Offline Scanners (Before):** SecBox builds `cyber-toolbox:latest` on an isolated bridge (`cyber-sandbox-net`), mounts the repository read-only inside an air-gapped `--network none --cap-drop=ALL` container alongside shared `rules/`, and runs `Checkov`, `Trivy`, `Bandit`, `Gitleaks --redact`, and offline `Semgrep`, generating `baseline-counts.json` and a compact `baseline-top-findings.md` digest.
 4. **`4` Gemini Security Analysis or Patching:** When `GEMINI_API_KEY` is configured:
@@ -91,7 +91,7 @@ Give SecBox a single GitHub repository (`owner/repo` or full URL). It clones the
 
 | Layer | Technologies & Standards |
 | :--- | :--- |
-| **Web Control Console** | React 18 + TypeScript + Vite (`ui/`), GitHub Pages (`.github/workflows/deploy-ui.yml`), Client-Side GitHub REST API |
+| **Local Control Console** | React 18 + TypeScript + Vite (`ui/`, runs locally at `http://localhost:5173`), Client-Side GitHub REST API |
 | **CI/CD & Orchestration** | GitHub Actions (`cyber-audit.yml`, `cyber-range.yml`, `action.yml`), Matrix Fleet Planner (`plan_targets.py`), Git Worktrees |
 | **AI Audit & Remediation** | Google Gemini API & Gemini CLI (`GEMINI_MODEL`, default `gemini-4-hydrogen`) |
 | **Sandbox Isolation** | Docker (`--cap-drop=ALL`, `no-new-privileges`, `--network none`, `UID 1001`), Optional Incus KVM VMs |
@@ -120,25 +120,26 @@ No local servers, VPNs, or ChatGPT integrations are required to run SecBox.
 3. **Set your nightly fleet repositories (optional):**
    Under **Settings → Secrets and variables → Actions → Variables**, add **`SECBOX_TARGET_REPOS`** with comma-separated repositories (for example, `ritvikindupuri/AssumeBound,ritvikindupuri/my-checkov-policies@master`), or commit `agents/targets.yaml` (from `agents/targets.example.yaml`).
 
-4. **Open or Deploy the React Container Console (GitHub Pages or Local):**
-   * **Live Web UI (GitHub Pages):** Open **`https://ritvikindupuri.github.io/secbox/`** (or enable **Settings → Pages → Source: GitHub Actions** on your fork so pushes touching `ui/` deploy via [`.github/workflows/deploy-ui.yml`](.github/workflows/deploy-ui.yml)).
-   * **Generate a Session PAT for the Web UI (GitHub):**
+4. **Run the Local React Container Console (`http://localhost:5173`):**
+   SecBox keeps its UI strictly local on your machine so each user runs their own isolated browser console instead of exposing a shared public web app:
+
+   ```bash
+   cd ui
+   npm install
+   npm run dev
+   ```
+
+   Then open **`http://localhost:5173`** in your browser:
+   * **Generate a Session PAT on GitHub:**
      1. Open **GitHub Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
      2. Under **Repository access**, select **All repositories** or **Only select repositories** → pick **`secbox`** *(leaving it on **Public repositories** hides `Actions`, `Secrets`, and `Variables`)*.
      3. Under **Permissions → Repository → `+ Add permissions`**, set **Actions**, **Secrets**, **Variables**, **Contents**, and **Workflows** to **Read and write** *(or create a **Tokens (classic)** PAT with **`repo`** and **`workflow`**)*.
-     4. Paste the token under **Settings & Keys → Fine-grained PAT** in the Web UI and click **Verify**.
-   * **Target Workspaces & Live Container Provisioning:**
+     4. Paste the token under **Settings & Keys → Fine-grained PAT** in the local UI (`http://localhost:5173`) and click **Verify**.
+   * **What You Can Run Locally:**
      * **Targets Sidebar:** Group target repositories (`owner/repo`) with saved default paths, focus lenses, and optional target instructions.
      * **Live Container Viewport:** Clicking **Launch Sandbox** opens a live Kasm-style provisioning viewport and command stream driven directly by GitHub Actions job steps as `cyber-toolbox:latest` builds, mounts `/workspace:ro` inside `${{ runner.temp }}/sandboxes/<session_id>/`, runs `--network none --cap-drop=ALL` scanners, and destroys the container (`docker rm -f`), with per-run and bulk deletion for completed runs.
      * **Fleet & Schedule:** Manage `SECBOX_TARGET_REPOS`, customize the UTC cron schedule, inspect rules, and launch Rule & Sandbox Self-Tests.
-     * **Settings & Keys:** Enter a session-scoped GitHub PAT, configure `GEMINI_MODEL`, and encrypt `GEMINI_API_KEY` or `SECBOX_TARGET_TOKEN` in your browser (Curve25519 + Blake2b sealed box via `tweetnacl` + `blakejs`) straight into GitHub Actions Secrets.
-   * **Local Dev Server:**
-
-     ```bash
-     cd ui
-     npm install
-     npm run dev
-     ```
+     * **Settings & Keys:** Configure `GEMINI_MODEL`, manage your session-only PAT (`sessionStorage`), and encrypt `GEMINI_API_KEY` or `SECBOX_TARGET_TOKEN` in your browser (Curve25519 + Blake2b sealed box via `tweetnacl` + `blakejs`) straight into GitHub Actions Secrets.
 
 ---
 
@@ -221,7 +222,7 @@ Reply with "SecBox Dot online" and keep answers concise.
 ## Technical Documentation
 
 * **[Technical Documentation](docs/TECHNICAL_DOCUMENTATION.md):** Sandbox flags, Gitleaks `--redact`, Before/After verdicts, custom rule packs, schemas, and CLI reference.
-* **[React Container Console](ui/src/App.tsx):** Client-side React + Vite console (`Targets`, `Fleet & Schedule`, `Settings & Keys`) with live container provisioning stream, run deletion, and browser-encrypted GitHub Secrets setup (`https://ritvikindupuri.github.io/secbox/`).
+* **[React Local Console](ui/src/App.tsx):** Client-side React + Vite local console (`Targets`, `Fleet & Schedule`, `Settings & Keys`) at `http://localhost:5173` with live container provisioning stream, run deletion, and browser-encrypted GitHub Secrets setup.
 * **[Reusable Action](action.yml):** Composite GitHub Action underlying PR checks (`uses: ritvikindupuri/secbox@main`).
 * **[Optional Agent OpenAPI Schema](docs/chatgpt-dot-openapi.yaml):** OpenAPI 3.1.0 spec for ChatGPT Custom GPT orchestration.
 

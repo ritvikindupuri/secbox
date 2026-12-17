@@ -128,8 +128,7 @@ python3 runner/cyber_range.py --domain all --mode deterministic-only
 
 ## 6. Repository File Reference
 
-* `ui/`: Client-side React + TypeScript + Vite Container Security Console featuring a `Targets` sidebar, isolated `sbx-*` ephemeral sandbox launcher with a live Kasm-style provisioning viewport & command stream (`ContainerStage`), individual/bulk run deletion, fleet/schedule editor, rule & sandbox self-test runner, `GEMINI_MODEL` configuration, and Curve25519 + Blake2b browser-encrypted GitHub Secrets setup (`tweetnacl` + `blakejs`).
-* `.github/workflows/deploy-ui.yml`: Builds, tests, and deploys `ui/dist` to GitHub Pages.
+* `ui/`: Local client-side React + TypeScript + Vite Container Security Console (`http://localhost:5173`) featuring a `Targets` sidebar, isolated `sbx-*` ephemeral sandbox launcher with a live Kasm-style provisioning viewport & command stream (`ContainerStage`), individual/bulk run deletion, fleet/schedule editor, rule & sandbox self-test runner, `GEMINI_MODEL` configuration, and Curve25519 + Blake2b browser-encrypted GitHub Secrets setup (`tweetnacl` + `blakejs`).
 * `action.yml`: Reusable GitHub Composite Action for PR/CI offline sandbox scanning.
 * `agents/targets.example.yaml`: Example company fleet repository list for nightly scheduled sweeps (`01:30 UTC`).
 * `runner/plan_targets.py`: Matrix planner resolving PR gates, pinned dispatches, `SECBOX_TARGET_REPOS`, `agents/targets.yaml`, and `secbox-task` Issues.
