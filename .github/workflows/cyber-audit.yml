@@ -337,7 +337,7 @@ jobs:
       - name: Run autonomous remediation with Before/After verification
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-4-hydrogen' }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.8-flash' }}
           GEMINI_CLI_TRUST_WORKSPACE: "true"
           NTFY_URL: ${{ vars.NTFY_URL || 'https://ntfy.sh' }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC || '' }}

@@ -113,7 +113,7 @@ test("deriveContainerTelemetry builds 5-stage Kasm-style checklist across build,
 
   const queued = deriveContainerTelemetry({ ...baseRun, status: "queued" }, [], "sbx-q1", "org/repo");
   assert.equal(queued.phase, "queued");
-  assert.equal(queued.checklist.length, 5);
+  assert.equal(queued.checklist.length, 6);
   assert.equal(queued.checklist[0].status, "active");
 
   const runningJobs: WorkflowJob[] = [
@@ -127,19 +127,32 @@ test("deriveContainerTelemetry builds 5-stage Kasm-style checklist across build,
         { number: 1, name: "Checkout SecBox control plane", status: "completed", conclusion: "success" },
         { number: 2, name: "Build hardened cyber-toolbox container", status: "completed", conclusion: "success" },
         { number: 3, name: "Provision ephemeral sandbox workspace", status: "completed", conclusion: "success" },
-        { number: 4, name: "Run deterministic Before-Scan (Checkov, Trivy, Bandit, SecBox Semgrep)", status: "in_progress", conclusion: null },
+        { number: 4, name: "Run deterministic Before-Scan (Checkov, Trivy, Bandit, SecBox Semgrep)", status: "completed", conclusion: "success" },
+        { number: 5, name: "Run autonomous remediation with Before/After verification", status: "failure", conclusion: "failure" },
       ],
     },
   ];
   const running = deriveContainerTelemetry(baseRun, runningJobs);
   assert.equal(running.phase, "running");
   assert.equal(running.containerAlive, true);
-  assert.equal(running.checklist[3].status, "active");
+  assert.equal(running.checklist[3].status, "done");
 
-  const done = deriveContainerTelemetry({ ...baseRun, status: "completed", conclusion: "success" }, runningJobs);
+  const failedAgentJobs: WorkflowJob[] = [
+    {
+      ...runningJobs[0],
+      steps: [
+        ...(runningJobs[0].steps || []).slice(0, 4),
+        { number: 5, name: "Run autonomous remediation with Before/After verification", status: "completed", conclusion: "failure" },
+        { number: 6, name: "Destroy ephemeral sandbox container", status: "completed", conclusion: "success" },
+      ],
+    },
+  ];
+  const done = deriveContainerTelemetry({ ...baseRun, status: "completed", conclusion: "failure" }, failedAgentJobs);
   assert.equal(done.phase, "destroyed");
   assert.equal(done.containerAlive, false);
-  assert.equal(done.checklist[4].status, "done");
+  assert.equal(done.checklist[3].status, "done");
+  assert.equal(done.checklist[4].status, "error");
+  assert.equal(done.checklist[5].status, "done");
 });
 
 test("inspectRepoProfileFromPaths detects stacks and crafts Focus prompt with Target Instructions", () => {

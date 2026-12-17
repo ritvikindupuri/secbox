@@ -117,7 +117,7 @@ def notify_phone(title: str, message: str, priority: str = "default") -> None:
 
 def _gemini_model_candidates() -> list[str]:
     """Return the configured Gemini model (`GEMINI_MODEL`)."""
-    primary = os.environ.get("GEMINI_MODEL", "gemini-4-hydrogen").strip() or "gemini-4-hydrogen"
+    primary = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
     return [primary]
 
 
@@ -456,8 +456,13 @@ def _resolve_verify_workspace(target: Any, workdir: Path) -> Path | None:
     return workdir if t_path.resolve() == INFRA_DIR.resolve() else t_path.resolve()
 
 
+_LAST_GEMINI_ERROR = ""
+
+
 def _gemini_direct_generate(prompt: str, models: list[str], api_key: str) -> tuple[str, str] | None:
-    """Single-shot REST generator with 429/503 cooldown retry to avoid multi-turn quota spikes."""
+    """Single-shot REST generator with smart 429/503 handling and exact quota error reporting."""
+    global _LAST_GEMINI_ERROR
+    _LAST_GEMINI_ERROR = ""
     payload = json.dumps({"contents": [{"parts": [{"text": prompt[:20000]}]}]}).encode("utf-8")
     for model in models:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
@@ -472,8 +477,16 @@ def _gemini_direct_generate(prompt: str, models: list[str], api_key: str) -> tup
                     return model, text
                 break
             except urllib_error.HTTPError as exc:
-                print(f"[warn] Direct REST call on `{model}` returned HTTP {exc.code}: {exc.reason}", file=sys.stderr)
-                if attempt == 0 and exc.code == 429:
+                err_body = ""
+                try:
+                    err_body = exc.read().decode("utf-8", errors="replace").strip().replace("\n", " ")[:400]
+                except Exception:
+                    pass
+                _LAST_GEMINI_ERROR = f"HTTP {exc.code} ({exc.reason}): {err_body or 'no details'}"
+                print(f"[warn] Direct REST call on `{model}` returned {_LAST_GEMINI_ERROR}", file=sys.stderr)
+                lower_body = err_body.lower()
+                is_hard_quota = "limit: 0" in lower_body or "per_day" in lower_body or "perday" in lower_body
+                if attempt == 0 and exc.code == 429 and not is_hard_quota:
                     time.sleep(62)
                     continue
                 if attempt == 0 and exc.code >= 500:
@@ -481,6 +494,7 @@ def _gemini_direct_generate(prompt: str, models: list[str], api_key: str) -> tup
                     continue
                 break
             except Exception as exc:
+                _LAST_GEMINI_ERROR = str(exc)
                 print(f"[warn] Direct REST call on `{model}` failed: {exc}", file=sys.stderr)
                 break
     return None
@@ -527,6 +541,7 @@ def run_task(
     models = _gemini_model_candidates() if agent == "gemini" else [None]
 
     synthesized_plan: str | None = None
+    skip_due_to_hard_quota = False
     target_path = Path(str(task.get("target", ""))) if task.get("target") else None
     if agent == "gemini" and api_key and target_path and target_path.exists():
         deep_ctx = collect_repo_deep_context(target_path, role)
@@ -542,19 +557,27 @@ def run_task(
         )
         if synthesized_plan:
             role, prompt = build_prompt(task, synthesized_focus_plan=synthesized_plan)
+        elif "429" in _LAST_GEMINI_ERROR:
+            skip_due_to_hard_quota = True
 
     # For read-only / external audits (auto_pr=False), run 1-shot Gemini REST directly so
     # multi-turn CLI loops never exhaust Free-Tier 15 RPM / 250k TPM quotas.
     if agent == "gemini" and not auto_pr and api_key:
-        direct = _gemini_direct_generate(prompt, [m for m in models if m], api_key)
+        direct = None if skip_due_to_hard_quota else _gemini_direct_generate(prompt, [m for m in models if m], api_key)
         if direct is not None:
             fb_model, out_text = direct
             status = "done"
             err_text = ""
             cli_rc = 0
         else:
-            out_text = ""
-            err_text = "All Gemini REST models failed or hit quota limits."
+            top_digest_path = REPORTS_DIR / "baseline-top-findings.md"
+            top_digest = top_digest_path.read_text(encoding="utf-8")[:4000] if top_digest_path.exists() else ""
+            out_text = (
+                f"> Gemini analysis failed (`{_LAST_GEMINI_ERROR or 'quota/error'}`). "
+                "Static scanner results below still completed cleanly.\n\n"
+                + top_digest
+            )
+            err_text = _LAST_GEMINI_ERROR or "All Gemini REST calls failed or hit quota limits."
             status = "failed"
             cli_rc = 1
     else:

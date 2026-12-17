@@ -25,21 +25,7 @@ export interface SandboxSessionRecord {
   runId?: number;
 }
 
-export const DEFAULT_TARGETS: AuditTarget[] = [
-  createTargetFromRepo("ritvikindupuri/AssumeBound", {
-    defaultRole: "cloud-sec",
-    customInstructions:
-      "Focus on IAM boundaries, Terraform privilege escalation paths, and leaked credentials across commit history.",
-  }),
-  createTargetFromRepo("ritvikindupuri/my-checkov-policies", {
-    defaultRole: "cloud-sec",
-    customInstructions: "Verify custom Checkov YAML rules and policy edge cases across recent commits.",
-  }),
-  createTargetFromRepo("ritvikindupuri/secbox", {
-    defaultRole: "auto",
-    defaultPaths: "runner,sandboxes,docker,.github,rules",
-  }),
-];
+export const DEFAULT_TARGETS: AuditTarget[] = [];
 
 export function createTargetFromRepo(
   rawRepo: string,
@@ -355,12 +341,14 @@ export function deriveContainerTelemetry(
       label: "Execute --network none scanners",
       detail: "Checkov · Trivy · Bandit · Semgrep · Gitleaks",
       cmd: `docker run --rm --cap-drop=ALL --security-opt=no-new-privileges:true --network none --label secbox.session=${sbxId} -v ...:/workspace:ro cyber-toolbox:latest`,
-      status:
-        scanStep?.status === "in_progress" || agentStep?.status === "in_progress"
-          ? "active"
-          : agentStep?.status === "completed"
-            ? stepStatus(agentStep, isCompleted)
-            : stepStatus(scanStep, isCompleted),
+      status: stepStatus(scanStep, isCompleted),
+    },
+    {
+      id: "agent",
+      label: "Run Gemini AI analysis & verify",
+      detail: `GEMINI_MODEL · Before/After check`,
+      cmd: `python3 runner/overnight_runner.py --agent gemini --worktree --verify-fixes`,
+      status: stepStatus(agentStep, isCompleted),
     },
     {
       id: "destroy",

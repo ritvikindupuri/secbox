@@ -49,9 +49,9 @@ import { ContainerStage } from "./components/ContainerStage";
 type ViewMode = "target" | "schedule" | "settings";
 
 const MODEL_OPTIONS = [
-  "gemini-4-hydrogen",
   "gemini-3.8-flash",
   "gemini-3.5-flash-lite",
+  "gemini-4-hydrogen",
 ];
 
 const CRON_PRESETS = [
@@ -99,7 +99,10 @@ function loadSavedSessions(): SandboxSessionRecord[] {
 
 export default function App() {
   const [controlPlane, setControlPlane] = useState(
-    () => localStorage.getItem("secbox_control_plane") || "ritvikindupuri/secbox"
+    () =>
+      localStorage.getItem("secbox_control_plane") ||
+      (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_CONTROL_REPO ||
+      ""
   );
   const [token, setToken] = useState(() => sessionStorage.getItem("secbox_pat") || "");
   const [showPat, setShowPat] = useState(false);
@@ -174,7 +177,7 @@ export default function App() {
   const [showTargetToken, setShowTargetToken] = useState(false);
   const [geminiSecretMeta, setGeminiSecretMeta] = useState<RepoSecretMeta | null>(null);
   const [targetTokenMeta, setTargetTokenMeta] = useState<RepoSecretMeta | null>(null);
-  const [primaryModel, setPrimaryModel] = useState("gemini-4-hydrogen");
+  const [primaryModel, setPrimaryModel] = useState("gemini-3.8-flash");
 
   const activeTarget = useMemo(
     () => targets.find((t) => t.id === activeTargetId) || targets[0],
@@ -183,9 +186,11 @@ export default function App() {
 
   const [owner, repo] = useMemo(() => {
     const slug = normalizeRepoInput(controlPlane);
+    if (!slug || !slug.includes("/")) return ["", ""];
     const parts = slug.split("/");
-    return [parts[0] || "ritvikindupuri", parts[1] || "secbox"];
+    return [parts[0] || "", parts[1] || ""];
   }, [controlPlane]);
+  const hasControlRepo = Boolean(owner && repo);
 
   const client = useMemo(() => new GitHubClient(token), [token]);
 
@@ -249,22 +254,34 @@ export default function App() {
   const refreshAll = useCallback(async () => {
     setSyncing(true);
     try {
-      const runsData = await client.listRuns(owner, repo, 25).catch(() => [] as WorkflowRun[]);
-      setRuns(runsData);
+      let activeOwner = owner;
+      let activeRepo = repo;
 
       if (token.trim()) {
         try {
-          const [viewer, repos, fleetVal, modelVal, wf, gkMeta, ttMeta] = await Promise.all([
-            client.getViewer(),
-            client.listUserRepos(),
-            client.getVariable(owner, repo, "SECBOX_TARGET_REPOS"),
-            client.getVariable(owner, repo, "GEMINI_MODEL"),
-            client.getFile(owner, repo, ".github/workflows/cyber-audit.yml"),
-            client.getSecretMeta(owner, repo, "GEMINI_API_KEY"),
-            client.getSecretMeta(owner, repo, "SECBOX_TARGET_TOKEN"),
-          ]);
+          const [viewer, repos] = await Promise.all([client.getViewer(), client.listUserRepos()]);
           setViewerLogin(viewer.login);
           setUserRepos(repos);
+
+          if (!activeOwner || !activeRepo) {
+            const matchedFork =
+              repos.find((r) => r.full_name.toLowerCase().endsWith("/secbox"))?.full_name ||
+              `${viewer.login}/secbox`;
+            const parts = matchedFork.split("/");
+            activeOwner = parts[0] || viewer.login;
+            activeRepo = parts[1] || "secbox";
+            setControlPlane(matchedFork);
+          }
+
+          const [runsData, fleetVal, modelVal, wf, gkMeta, ttMeta] = await Promise.all([
+            client.listRuns(activeOwner, activeRepo, 25).catch(() => [] as WorkflowRun[]),
+            client.getVariable(activeOwner, activeRepo, "SECBOX_TARGET_REPOS"),
+            client.getVariable(activeOwner, activeRepo, "GEMINI_MODEL"),
+            client.getFile(activeOwner, activeRepo, ".github/workflows/cyber-audit.yml"),
+            client.getSecretMeta(activeOwner, activeRepo, "GEMINI_API_KEY"),
+            client.getSecretMeta(activeOwner, activeRepo, "SECBOX_TARGET_TOKEN"),
+          ]);
+          setRuns(runsData);
           setFleetRepos(parseTargetReposVar(fleetVal || ""));
           if (modelVal) setPrimaryModel(modelVal);
           setWorkflowSha(wf.sha);
@@ -277,13 +294,21 @@ export default function App() {
           setViewerLogin("");
           setBanner({
             kind: "info",
-            text: `Read-only mode: verify your GitHub PAT in Settings & Keys (${
+            text: `Verify your Control Repository & GitHub PAT in Settings & Keys (${
               authErr instanceof Error ? authErr.message : "check token"
             }).`,
           });
         }
       } else {
         setViewerLogin("");
+        if (activeOwner && activeRepo) {
+          const runsData = await client
+            .listRuns(activeOwner, activeRepo, 25)
+            .catch(() => [] as WorkflowRun[]);
+          setRuns(runsData);
+        } else {
+          setRuns([]);
+        }
       }
     } finally {
       setSyncing(false);
@@ -291,8 +316,12 @@ export default function App() {
   }, [client, owner, repo, token]);
 
   useEffect(() => {
-    localStorage.setItem("secbox_control_plane", `${owner}/${repo}`);
-  }, [owner, repo]);
+    if (hasControlRepo) {
+      localStorage.setItem("secbox_control_plane", `${owner}/${repo}`);
+    } else {
+      localStorage.removeItem("secbox_control_plane");
+    }
+  }, [hasControlRepo, owner, repo]);
 
   useEffect(() => {
     localStorage.setItem("secbox_targets_v2", JSON.stringify(targets));
@@ -339,16 +368,16 @@ export default function App() {
 
   // Lazy-load Detection-as-Code files when opening Fleet & Schedule
   useEffect(() => {
-    if (view !== "schedule" || ruleFiles.length > 0) return;
+    if (view !== "schedule" || ruleFiles.length > 0 || !hasControlRepo) return;
     void Promise.all(
       RULE_FOLDERS.map((folder) => client.listDirectory(owner, repo, folder).catch(() => []))
     ).then((lists) => setRuleFiles(lists.flat().filter((item) => item.type === "file")));
-  }, [view, ruleFiles.length, client, owner, repo]);
+  }, [view, ruleFiles.length, hasControlRepo, client, owner, repo]);
 
   // Poll runs and active jobs every 3.5s while any sandbox container is provisioning/running
   useEffect(() => {
     const activeRuns = runs.filter((r) => r.status !== "completed");
-    if (activeRuns.length === 0 && !pendingSession) return;
+    if (!hasControlRepo || (activeRuns.length === 0 && !pendingSession)) return;
 
     const poll = () => {
       void client.listRuns(owner, repo, 25).then(setRuns).catch(() => undefined);
@@ -797,20 +826,18 @@ export default function App() {
                   <FolderGit2 size={14} color={isSelected ? "#09090b" : "#71717a"} />
                   <span className="rail-item-label">{target.label}</span>
                 </span>
-                {targets.length > 1 && (
-                  <button
-                    type="button"
-                    className="rail-item-del"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleRemoveTarget(target.id);
-                    }}
-                    title={`Remove ${target.repo}`}
-                    aria-label={`Remove ${target.repo}`}
-                  >
-                    <X size={12} />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="rail-item-del"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleRemoveTarget(target.id);
+                  }}
+                  title={`Remove ${target.repo}`}
+                  aria-label={`Remove ${target.repo}`}
+                >
+                  <X size={12} />
+                </button>
               </div>
             );
           })}
@@ -873,7 +900,107 @@ export default function App() {
           </div>
         )}
 
-        {view === "target" && activeTarget && (
+        {view === "target" && !hasControlRepo && (
+          <div className="settings-stack">
+            <header className="page-head">
+              <div>
+                <div className="breadcrumb">workspace / setup</div>
+                <h1 className="page-title">Connect Your SecBox Repository</h1>
+              </div>
+            </header>
+
+            <section className="settings-section">
+              <p className="settings-desc">
+                Point SecBox to your own fork or copy of <code>secbox</code> (leave the repo blank and paste your PAT to auto-detect your fork).
+              </p>
+
+              <div className="field">
+                <label>SecBox Control Repository (optional if auto-detecting from PAT)</label>
+                <input
+                  className="input mono"
+                  value={controlPlane}
+                  onChange={(e) => setControlPlane(e.target.value)}
+                  placeholder="your-org/secbox"
+                />
+              </div>
+
+              <div className="field">
+                <label>Fine-grained PAT (Session Only)</label>
+                <div className="input-group">
+                  <input
+                    type={showPat ? "text" : "password"}
+                    className="input mono"
+                    value={token}
+                    onChange={(e) => setToken(e.target.value)}
+                    placeholder="github_pat_..."
+                  />
+                  <button type="button" className="btn" onClick={() => setShowPat(!showPat)} aria-label="Toggle token">
+                    {showPat ? <EyeOff size={14} /> : <Eye size={14} />}
+                  </button>
+                  <button type="button" className="btn btn-primary" onClick={() => void refreshAll()}>
+                    <KeyRound size={13} /> Connect
+                  </button>
+                </div>
+              </div>
+            </section>
+          </div>
+        )}
+
+        {view === "target" && hasControlRepo && !activeTarget && (
+          <div className="settings-stack">
+            <header className="page-head">
+              <div>
+                <div className="breadcrumb">control-plane / {owner}/{repo}</div>
+                <h1 className="page-title">Add Your First Target Repository</h1>
+              </div>
+            </header>
+
+            <section className="settings-section">
+              <p className="settings-desc">
+                Enter any GitHub <code>owner/repo</code> or URL to isolate security scans inside ephemeral sandboxes.
+              </p>
+              <div className="input-group" style={{ marginBottom: 10 }}>
+                <input
+                  className="input mono"
+                  value={newTargetInput}
+                  onChange={(e) => setNewTargetInput(e.target.value)}
+                  placeholder="your-org/service-repo"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleAddTarget(newTargetInput);
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => handleAddTarget(newTargetInput)}
+                >
+                  <Plus size={13} /> Add Target
+                </button>
+              </div>
+              {userRepos.length > 0 && (
+                <select
+                  className="select mono"
+                  value=""
+                  onChange={(e) => {
+                    if (e.target.value) handleAddTarget(e.target.value);
+                  }}
+                >
+                  <option value="">Or choose from your repositories ({userRepos.length})...</option>
+                  {userRepos.map((r) => (
+                    <option key={r.id} value={r.full_name}>
+                      {r.full_name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </section>
+          </div>
+        )}
+
+        {view === "target" && hasControlRepo && activeTarget && (
           <>
             <header className="page-head">
               <div>
@@ -1123,7 +1250,7 @@ export default function App() {
                   className="input"
                   value={newFleetRepo}
                   onChange={(e) => setNewFleetRepo(e.target.value)}
-                  placeholder="ritvikindupuri/AssumeBound"
+                  placeholder="your-org/service-repo"
                 />
                 <button
                   type="button"
@@ -1233,7 +1360,7 @@ export default function App() {
                   className="input mono"
                   value={controlPlane}
                   onChange={(e) => setControlPlane(e.target.value)}
-                  placeholder="ritvikindupuri/secbox"
+                  placeholder="your-org/secbox"
                 />
               </div>
 
@@ -1377,7 +1504,7 @@ export default function App() {
                     className="input mono"
                     value={primaryModel}
                     onChange={(e) => setPrimaryModel(e.target.value)}
-                    placeholder="gemini-4-hydrogen"
+                    placeholder="gemini-3.8-flash"
                   />
                 </div>
               </div>
