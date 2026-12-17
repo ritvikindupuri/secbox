@@ -316,4 +316,62 @@ export class GitHubClient {
       return [];
     }
   }
+
+  async getRepoTree(owner: string, repo: string, ref = "HEAD"): Promise<string[]> {
+    const data = await this.request<{ tree?: Array<{ path: string; type: string }> }>(
+      `/repos/${owner}/${repo}/git/trees/${encodeURIComponent(ref)}?recursive=1`
+    );
+    return (data.tree || [])
+      .filter((item) => item.type === "blob" && item.path)
+      .slice(0, 400)
+      .map((item) => item.path);
+  }
+
+  async getReadme(owner: string, repo: string): Promise<string> {
+    try {
+      const data = await this.request<RepoContentItem>(`/repos/${owner}/${repo}/readme`);
+      return data.content ? decodeBase64Utf8(data.content).slice(0, 2600) : "";
+    } catch {
+      return "";
+    }
+  }
+}
+
+export async function craftPromptWithGemini(params: {
+  apiKey: string;
+  model: string;
+  repo: string;
+  focusLabel: string;
+  stacks: string[];
+  keyFiles: string[];
+  readme: string;
+  targetInstructions: string;
+}): Promise<string> {
+  const promptText =
+    `You are SecBox's security architect. Analyze the repository context below and write a focused, actionable security audit prompt (under 180 words) for an automated container security runner.\n` +
+    `Target Repo: ${params.repo}\n` +
+    `Requested Focus: ${params.focusLabel}\n` +
+    `Detected Stacks: ${params.stacks.join(", ") || "general"}\n` +
+    `Key Files: ${params.keyFiles.slice(0, 12).join(", ") || "(root)"}\n` +
+    `Target Instructions: ${params.targetInstructions || "None provided"}\n` +
+    (params.readme ? `\nREADME excerpt:\n${params.readme.slice(0, 1200)}\n` : "") +
+    `\nReturn ONLY the tailored audit prompt ready to send to the runner, referencing the exact files/stacks above and incorporating the Target Instructions.`;
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(params.model)}:generateContent?key=${encodeURIComponent(params.apiKey.trim())}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ contents: [{ parts: [{ text: promptText }] }] }),
+    }
+  );
+  if (!res.ok) {
+    throw new Error(`Gemini API ${res.status}`);
+  }
+  const data = (await res.json()) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+  };
+  const out = data.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("\n").trim();
+  if (!out) throw new Error("Empty Gemini response");
+  return out;
 }

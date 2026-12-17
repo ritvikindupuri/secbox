@@ -382,7 +382,6 @@ code,
 .composer-input {
   width: 100%;
   border: none;
-  border-radius: 7px 7px 0 0;
   outline: none;
   padding: 13px 14px 10px;
   font: inherit;
@@ -390,7 +389,62 @@ code,
   color: var(--ink);
   background: transparent;
   resize: vertical;
-  min-height: 62px;
+  min-height: 76px;
+}
+
+.focus-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border);
+  border-radius: 7px 7px 0 0;
+}
+
+.focus-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.focus-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  margin-right: 3px;
+}
+
+.focus-pill {
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 3px 9px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.focus-pill:hover:not(:disabled) {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.focus-pill.active {
+  background: var(--action);
+  border-color: var(--action);
+  color: #ffffff;
+}
+
+.focus-status {
+  font-size: 11px;
+  color: var(--ink-muted);
 }
 
 .composer-input::placeholder {

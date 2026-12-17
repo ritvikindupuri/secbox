@@ -2,11 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildSessionPrompt,
+  craftFocusPrompt,
   createSessionId,
   createTargetFromRepo,
   deriveContainerTelemetry,
   extractSandboxTagFromTitle,
   filterRunsForTarget,
+  inspectRepoProfileFromPaths,
 } from "../src/lib/sandboxes.ts";
 import type { WorkflowJob, WorkflowRun } from "../src/lib/github.ts";
 
@@ -138,4 +140,26 @@ test("deriveContainerTelemetry builds 5-stage Kasm-style checklist across build,
   assert.equal(done.phase, "destroyed");
   assert.equal(done.containerAlive, false);
   assert.equal(done.checklist[4].status, "done");
+});
+
+test("inspectRepoProfileFromPaths detects stacks and crafts Focus prompt with Target Instructions", () => {
+  const cloudProfile = inspectRepoProfileFromPaths([
+    "README.md",
+    "terraform/main.tf",
+    "terraform/iam.tf",
+    ".github/workflows/ci.yml",
+  ]);
+  assert.equal(cloudProfile.resolvedRole, "cloud-sec");
+  assert.deepEqual(cloudProfile.stacks, ["cloud", "ci"]);
+  assert.equal(cloudProfile.keyFiles.includes("terraform/main.tf"), true);
+
+  const crafted = craftFocusPrompt({
+    repo: "org/cloud-infra",
+    selectedFocus: "auto",
+    profile: cloudProfile,
+    targetInstructions: "Check AWS KMS permissions closely.",
+  });
+  assert.match(crafted, /cloud-sec/);
+  assert.match(crafted, /terraform\/main\.tf/);
+  assert.match(crafted, /Check AWS KMS permissions closely\./);
 });

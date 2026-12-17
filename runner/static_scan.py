@@ -132,43 +132,106 @@ def _count_gitleaks(raw: str) -> int:
 
 
 def detect_repo_profile(workspace: Path) -> dict[str, Any]:
-    """Inspect files in workspace to infer tech stacks and default DevSecOps audit role."""
+    """Inspect repository files to infer tech stacks, key files, and optimal DevSecOps role."""
     stacks: set[str] = set()
-    skip_dirs = {".git", "node_modules", ".venv", "__pycache__", "worktrees", "reports"}
+    domain_scores: dict[str, int] = {"cloud": 0, "container": 0, "ai": 0, "app": 0, "ci": 0}
+    key_files: dict[str, list[str]] = {"cloud": [], "container": [], "ai": [], "ci": [], "app": []}
+
+    skip_dirs = {".git", "node_modules", ".venv", "__pycache__", "worktrees", "reports", "dist", "build"}
     if workspace.resolve() == INFRA_DIR.resolve():
         skip_dirs.add("labs")
 
-    for path in workspace.rglob("*"):
+    def add_key(domain: str, rel_path: str) -> None:
+        if len(key_files[domain]) < 8 and rel_path not in key_files[domain]:
+            key_files[domain].append(rel_path)
+
+    for path in sorted(workspace.rglob("*")):
         if any(part in skip_dirs for part in path.parts) or not path.is_file():
             continue
         name_l = path.name.lower()
-        rel_l = str(path.relative_to(workspace)).replace("\\", "/").lower()
-        if path.suffix == ".tf" or "iam" in name_l or "terraform" in rel_l:
-            stacks.add("cloud")
-        if name_l.startswith("dockerfile") or "docker-compose" in name_l or "k8s" in rel_l or "helm" in rel_l:
-            stacks.add("container")
-        if "mcp" in name_l or "agent" in name_l or "llm" in name_l or path.suffix == ".py":
-            if path.suffix == ".py":
-                try:
-                    head = path.read_text(encoding="utf-8", errors="ignore")[:1500].lower()
-                    if any(tok in head for tok in ("mcp", "openai", "anthropic", "genai", "gemini", "langchain", "subprocess")):
-                        stacks.add("ai")
-                except OSError:
-                    pass
-        if ".github/workflows/" in rel_l:
-            stacks.add("ci")
+        rel = str(path.relative_to(workspace)).replace("\\", "/")
+        rel_l = rel.lower()
+        head = ""
+        if path.suffix.lower() in {".py", ".ts", ".tsx", ".js", ".yaml", ".yml", ".tf", ".json"}:
+            try:
+                head = path.read_text(encoding="utf-8", errors="ignore")[:2500].lower()
+            except OSError:
+                head = ""
 
-    if len(stacks) > 1 or not stacks:
+        # Cloud / IaC
+        if (
+            path.suffix in {".tf", ".tfvars", ".bicep"}
+            or "iam" in name_l
+            or "terraform" in rel_l
+            or "checkov" in rel_l
+            or "aws_iam" in head
+            or "awstemplateformatversion" in head
+        ):
+            stacks.add("cloud")
+            domain_scores["cloud"] += 2 if path.suffix in {".tf", ".bicep"} else 1
+            add_key("cloud", rel)
+
+        # Containers / Kubernetes
+        if (
+            name_l.startswith("dockerfile")
+            or name_l == "containerfile"
+            or "docker-compose" in name_l
+            or "k8s" in rel_l
+            or "helm" in rel_l
+            or ("apiversion:" in head and "kind:" in head)
+            or "docker.sock" in head
+        ):
+            stacks.add("container")
+            domain_scores["container"] += 2 if "dockerfile" in name_l or "apiversion:" in head else 1
+            add_key("container", rel)
+
+        # AI / MCP / LLM Agents
+        if (
+            "mcp" in name_l
+            or "agent" in name_l
+            or "llm" in name_l
+            or any(
+                tok in head
+                for tok in ("openai", "anthropic", "google.genai", "gemini", "langchain", "modelcontextprotocol", "fastmcp")
+            )
+        ):
+            stacks.add("ai")
+            domain_scores["ai"] += 2
+            add_key("ai", rel)
+
+        # CI/CD pipelines
+        if ".github/workflows/" in rel_l or name_l in {"action.yml", "action.yaml", ".gitlab-ci.yml"}:
+            stacks.add("ci")
+            domain_scores["ci"] += 1
+            add_key("ci", rel)
+
+        # App source / manifests
+        if path.suffix in {".py", ".ts", ".tsx", ".js", ".go"} or name_l in {"package.json", "pyproject.toml", "go.mod"}:
+            stacks.add("app")
+            domain_scores["app"] += 1
+            add_key("app", rel)
+
+    specialized = {k: domain_scores[k] for k in ("cloud", "container", "ai") if domain_scores[k] > 0}
+    if len(specialized) >= 2:
+        # Cross-layer infra/app -> red-team cross-boundary attack surface review
         default_role = "red-team"
-    elif "ai" in stacks:
+    elif "ai" in specialized:
         default_role = "ai-sec"
-    elif "cloud" in stacks:
+    elif "cloud" in specialized:
         default_role = "cloud-sec"
-    elif "container" in stacks:
+    elif "container" in specialized:
         default_role = "container-sec"
+    elif "ci" in stacks or "app" in stacks:
+        default_role = "red-team"
     else:
         default_role = "red-team"
-    return {"stacks": sorted(stacks), "recommended_role": default_role}
+
+    return {
+        "stacks": sorted(stacks),
+        "recommended_role": default_role,
+        "scores": domain_scores,
+        "key_files": {k: v for k, v in key_files.items() if v},
+    }
 
 
 def _build_top_findings_digest(parsed: dict[str, Any], limit_per_tool: int = 12) -> str:

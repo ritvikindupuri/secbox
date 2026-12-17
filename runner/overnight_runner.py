@@ -28,7 +28,7 @@ from urllib import request as urllib_request
 import yaml
 
 from sarif_export import write_sarif
-from static_scan import compare_scans, format_comparison_markdown, run_suite
+from static_scan import compare_scans, detect_repo_profile, format_comparison_markdown, run_suite
 
 INFRA_DIR = Path(__file__).resolve().parent.parent
 AGENTS_DOC = INFRA_DIR / "agents" / "AGENTS.md"
@@ -244,11 +244,107 @@ def _collect_flagged_excerpts(target_root: Path, digest_text: str, max_files: in
     return ("\n## Flagged File Excerpts\n\n" + "\n\n".join(excerpts) + "\n") if excerpts else ""
 
 
-def build_prompt(task: dict[str, Any]) -> str:
-    """Combine role context, AGENTS.md rules, pinned target metadata, and task objective."""
-    role = task.get("role", "blue-team")
-    target = task.get("target", "none")
-    objective = task.get("prompt", "").strip()
+def collect_repo_deep_context(target_root: Path, role: str, max_files: int = 6) -> str:
+    """Build a deep structural snapshot of the repo prioritized by the active Focus lens."""
+    if not target_root.exists():
+        return ""
+    skip_dirs = {".git", "node_modules", ".venv", "__pycache__", "worktrees", "reports", "dist", "build"}
+    all_files: list[str] = []
+    for p in sorted(target_root.rglob("*")):
+        if any(part in skip_dirs for part in p.parts) or not p.is_file():
+            continue
+        all_files.append(str(p.relative_to(target_root)).replace("\\", "/"))
+        if len(all_files) >= 80:
+            break
+
+    profile = detect_repo_profile(target_root)
+    key_map: dict[str, list[str]] = profile.get("key_files", {})
+    role_priority = {
+        "cloud-sec": ["cloud", "ci", "app", "container", "ai"],
+        "container-sec": ["container", "ci", "cloud", "app", "ai"],
+        "ai-sec": ["ai", "app", "ci", "container", "cloud"],
+        "red-team": ["ci", "app", "cloud", "container", "ai"],
+    }.get(role, ["cloud", "container", "ai", "ci", "app"])
+
+    prioritized: list[str] = []
+    for domain in role_priority:
+        for rel in key_map.get(domain, []):
+            if rel not in prioritized:
+                prioritized.append(rel)
+    for rel in all_files:
+        if rel.lower() in {"package.json", "pyproject.toml", "dockerfile", "docker-compose.yml", "main.tf"} and rel not in prioritized:
+            prioritized.append(rel)
+
+    blocks: list[str] = [
+        "## Repository Profile & Layout",
+        f"- **Detected Stacks:** {', '.join(profile.get('stacks', [])) or 'general'}",
+        f"- **Auto-Recommended Role:** `{profile.get('recommended_role', 'red-team')}`",
+        "- **File Tree Sample:**",
+        "```",
+        "\n".join(all_files[:60]) or "(empty)",
+        "```",
+    ]
+
+    for readme_name in ("README.md", "readme.md"):
+        rp = target_root / readme_name
+        if rp.is_file():
+            try:
+                readme_head = "\n".join(rp.read_text(encoding="utf-8", errors="replace").splitlines()[:55])
+                blocks.append(f"### `{readme_name}` (summary)\n```\n{readme_head[:2000]}\n```")
+            except OSError:
+                pass
+            break
+
+    for rel in prioritized[:max_files]:
+        candidate = (target_root / rel).resolve()
+        if not candidate.is_file() or not str(candidate).startswith(str(target_root.resolve())):
+            continue
+        try:
+            snippet = "\n".join(candidate.read_text(encoding="utf-8", errors="replace").splitlines()[:70])
+        except OSError:
+            continue
+        blocks.append(f"### Focus Context: `{rel}`\n```\n{snippet[:1800]}\n```")
+
+    return "\n\n".join(blocks) + "\n"
+
+
+def _synthesize_deep_focus_prompt(
+    repo_context: str,
+    digest_text: str,
+    role: str,
+    objective: str,
+    models: list[str],
+    api_key: str,
+) -> str | None:
+    """Stage-1 AI pass: deeply understand repo architecture and craft a custom Focus prompt."""
+    if not api_key or not repo_context.strip():
+        return None
+    planner_prompt = (
+        f"You are SecBox's Principal Security Architect preparing an in-depth `{role}` audit.\n"
+        "Analyze the repository structure, code/IaC snippets, deterministic scan summary, and the operator's Target Instructions.\n"
+        "Produce a concise, actionable Threat Model & Custom Audit Plan (max 350 words) naming:\n"
+        "1. Trust boundaries & high-risk entrypoints observed in the actual files.\n"
+        "2. Top cross-file attack chains, logic flaws, IAM/container privilege gaps, or secret paths regex scanners alone could miss.\n"
+        "3. Exact inspection checklist tailored to the Target Instructions below.\n\n"
+        f"## Operator Focus & Target Instructions\n{objective or 'Full security audit across commits, configs, and code.'}\n\n"
+        f"{repo_context[:9000]}\n\n"
+        f"## Deterministic Scan Summary\n{digest_text[:3500]}\n"
+    )
+    res = _gemini_direct_generate(planner_prompt, models, api_key)
+    return res[1] if res else None
+
+
+def build_prompt(task: dict[str, Any], synthesized_focus_plan: str | None = None) -> tuple[str, str]:
+    """Combine role context, deep repo layout, AGENTS.md rules, pinned target metadata, and task objective."""
+    target = str(task.get("target", "none"))
+    raw_role = str(task.get("role", "auto")).strip()
+    role = raw_role
+    if (not role or role.lower() == "auto") and target and Path(target).exists():
+        role = str(detect_repo_profile(Path(target)).get("recommended_role", "red-team"))
+    elif not role or role.lower() == "auto":
+        role = "red-team"
+
+    objective = str(task.get("prompt", "")).strip()
     pinned_lines = [f"Authorized target: `{target}`."]
     if task.get("target_repo"):
         pinned_lines.append(f"Pinned Repository: `{task['target_repo']}`")
@@ -256,6 +352,7 @@ def build_prompt(task: dict[str, Any]) -> str:
         pinned_lines.append(f"Pinned Commit/Ref: `{task['target_ref']}`")
     if task.get("target_paths"):
         pinned_lines.append(f"Target Paths: `{task['target_paths']}`")
+
     digest_block = ""
     counts_file = REPORTS_DIR / "baseline-counts.json"
     top_file = REPORTS_DIR / "baseline-top-findings.md"
@@ -268,21 +365,26 @@ def build_prompt(task: dict[str, Any]) -> str:
         digest_block += f"\nTop Findings Digest:\n{top_text}\n"
     if commits_file.exists():
         digest_block += f"\nRecent Commit History:\n{commits_file.read_text(encoding='utf-8')[:2200]}\n"
-    if target and Path(str(target)).exists():
-        digest_block += _collect_flagged_excerpts(Path(str(target)), top_text)
+    if target and Path(target).exists():
+        digest_block += "\n" + collect_repo_deep_context(Path(target), role)
+        digest_block += _collect_flagged_excerpts(Path(target), top_text)
 
-    return (
+    if synthesized_focus_plan:
+        digest_block += f"\n## AI Repo Understanding & Tailored Focus Audit Plan\n{synthesized_focus_plan}\n"
+
+    full_prompt = (
         f"You are acting as the `{role}` specialist (follow `{AGENTS_DOC}`).\n"
         + "\n".join(pinned_lines)
         + "\n"
         "Baseline offline sandbox scans are ALREADY complete (summary below). "
         "Do NOT re-run `sandbox_ctl.py`, Checkov, Trivy, or Bandit unless verifying code changes you wrote. "
-        "Return your concise Markdown report immediately.\n"
+        "Go beyond repeating tool alerts: evaluate logic flaws, cross-file privilege escalation, false positives, and exploitability.\n"
         + digest_block
-        + f"\nTask Objective:\n{objective}\n\n"
+        + f"\nTask Objective & Target Instructions:\n{objective}\n\n"
         "Return a concise Markdown report citing exact file paths, line numbers, commit SHA, "
         "Evidence, and Recommended Next Actions."
     )
+    return role, full_prompt
 
 
 def _prepare_worktree(task_id: str) -> tuple[Path, str | None]:
@@ -403,13 +505,12 @@ def run_task(
 ) -> tuple[str, str]:
     """Execute one task, optionally verify Before/After findings, and return (status, markdown)."""
     task_id = str(task.get("id", "unnamed-task"))
-    role = str(task.get("role", "unspecified"))
     agent = agent_override or str(task.get("agent", os.environ.get("DEFAULT_AGENT", "gemini")))
-    prompt = build_prompt(task)
+    role, prompt = build_prompt(task)
     cmd = build_agent_command(agent, prompt)
 
     if dry_run:
-        return "dry-run", f"# {task_id} (Dry Run)\n\nCommand: `{' '.join(cmd[:2])} <prompt>`\n"
+        return "dry-run", f"# {task_id} (Dry Run)\n\nResolved Role: `{role}`\nCommand: `{' '.join(cmd[:2])} <prompt>`\n"
 
     workdir, branch = _prepare_worktree(task_id) if use_worktree else (INFRA_DIR, None)
     verify_ws = _resolve_verify_workspace(task.get("target"), workdir) if verify_fixes else None
@@ -424,6 +525,23 @@ def run_task(
 
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     models = _gemini_model_candidates() if agent == "gemini" else [None]
+
+    synthesized_plan: str | None = None
+    target_path = Path(str(task.get("target", ""))) if task.get("target") else None
+    if agent == "gemini" and api_key and target_path and target_path.exists():
+        deep_ctx = collect_repo_deep_context(target_path, role)
+        top_digest_path = REPORTS_DIR / "baseline-top-findings.md"
+        top_digest = top_digest_path.read_text(encoding="utf-8")[:4000] if top_digest_path.exists() else ""
+        synthesized_plan = _synthesize_deep_focus_prompt(
+            deep_ctx,
+            top_digest,
+            role,
+            str(task.get("prompt", "")),
+            [m for m in models if m],
+            api_key,
+        )
+        if synthesized_plan:
+            role, prompt = build_prompt(task, synthesized_focus_plan=synthesized_plan)
 
     # For read-only / external audits (auto_pr=False), run 1-shot Gemini REST directly so
     # multi-turn CLI loops never exhaust Free-Tier 15 RPM / 250k TPM quotas.
@@ -527,6 +645,7 @@ def run_task(
         f"- **Timestamp:** `{datetime.now(timezone.utc).isoformat()}`\n"
         + (f"- **Draft PR:** {pr_url}\n" if pr_url else "")
         + (f"\n{verification_md}\n" if verification_md else "")
+        + (f"\n## AI Repo Understanding & Tailored Focus Prompt\n\n{synthesized_plan}\n" if synthesized_plan else "")
         + f"\n## Output\n\n{out_text}\n"
     )
     if err_text and status != "done":

@@ -100,9 +100,155 @@ export function buildSessionPrompt(targetInstructions: string, sessionPrompt: st
   const base = targetInstructions.trim();
   const specific = sessionPrompt.trim();
   if (base && specific) {
+    if (specific.includes(base)) return specific;
     return `${specific}\n\nTarget Instructions:\n${base}`;
   }
   return specific || base;
+}
+
+export interface RepoTreeProfile {
+  stacks: string[];
+  resolvedRole: "cloud-sec" | "container-sec" | "ai-sec" | "red-team";
+  keyFiles: string[];
+  summary: string;
+}
+
+const SKIP_PATH_SEGMENTS = ["node_modules/", ".git/", "dist/", "build/", "__pycache__/", ".venv/"];
+
+export function inspectRepoProfileFromPaths(paths: string[]): RepoTreeProfile {
+  const scores: Record<"cloud" | "container" | "ai" | "ci" | "app", number> = {
+    cloud: 0,
+    container: 0,
+    ai: 0,
+    ci: 0,
+    app: 0,
+  };
+  const keyFiles: string[] = [];
+  const pushKey = (p: string) => {
+    if (keyFiles.length < 14 && !keyFiles.includes(p)) keyFiles.push(p);
+  };
+
+  for (const rawPath of paths) {
+    const p = rawPath.replace(/\\/g, "/");
+    const lower = p.toLowerCase();
+    if (SKIP_PATH_SEGMENTS.some((seg) => lower.includes(seg))) continue;
+    const base = lower.split("/").pop() || lower;
+
+    if (
+      lower.endsWith(".tf") ||
+      lower.endsWith(".tfvars") ||
+      lower.endsWith(".bicep") ||
+      lower.includes("terraform") ||
+      lower.includes("iam") ||
+      lower.includes("checkov")
+    ) {
+      scores.cloud += lower.endsWith(".tf") || lower.endsWith(".bicep") ? 2 : 1;
+      pushKey(p);
+    }
+
+    if (
+      base.startsWith("dockerfile") ||
+      base === "containerfile" ||
+      base.includes("docker-compose") ||
+      lower.includes("k8s/") ||
+      lower.includes("helm/")
+    ) {
+      scores.container += 2;
+      pushKey(p);
+    }
+
+    if (
+      base.includes("mcp") ||
+      base.includes("agent") ||
+      base.includes("llm") ||
+      lower.includes("prompts/")
+    ) {
+      scores.ai += 2;
+      pushKey(p);
+    }
+
+    if (lower.startsWith(".github/workflows/") || base === "action.yml" || base === "action.yaml") {
+      scores.ci += 1;
+      pushKey(p);
+    }
+
+    if (
+      lower.endsWith(".py") ||
+      lower.endsWith(".ts") ||
+      lower.endsWith(".tsx") ||
+      lower.endsWith(".go") ||
+      base === "package.json" ||
+      base === "pyproject.toml"
+    ) {
+      scores.app += 1;
+      if (base === "package.json" || base === "pyproject.toml") pushKey(p);
+    }
+  }
+
+  const stacks = (Object.keys(scores) as Array<keyof typeof scores>).filter((k) => scores[k] > 0);
+  const specialized = (["cloud", "container", "ai"] as const).filter((k) => scores[k] > 0);
+
+  let resolvedRole: RepoTreeProfile["resolvedRole"] = "red-team";
+  if (specialized.length >= 2) {
+    resolvedRole = "red-team";
+  } else if (specialized[0] === "cloud") {
+    resolvedRole = "cloud-sec";
+  } else if (specialized[0] === "container") {
+    resolvedRole = "container-sec";
+  } else if (specialized[0] === "ai") {
+    resolvedRole = "ai-sec";
+  }
+
+  const summary =
+    stacks.length > 0
+      ? `${stacks.join(", ")} -> ${resolvedRole}`
+      : `general -> ${resolvedRole}`;
+
+  return { stacks, resolvedRole, keyFiles, summary };
+}
+
+export function craftFocusPrompt(params: {
+  repo: string;
+  selectedFocus: string;
+  profile: RepoTreeProfile | null;
+  targetInstructions: string;
+}): string {
+  const effectiveFocus =
+    params.selectedFocus === "auto"
+      ? params.profile?.resolvedRole || "red-team"
+      : params.selectedFocus;
+
+  const focusGuidance: Record<string, string> = {
+    "cloud-sec":
+      "Inspect Terraform/IaC modules, IAM policies, wildcard permissions, public exposure, and Checkov policy coverage.",
+    "container-sec":
+      "Inspect Dockerfiles, base images, root users, Linux capabilities, docker.sock mounts, and Kubernetes pod security.",
+    "ai-sec":
+      "Inspect AI/MCP tool handlers, shell/subprocess execution, SSRF/path traversal, prompt-injection boundaries, and secret egress.",
+    "red-team":
+      "Trace end-to-end attack surface across CI/CD workflows, auth boundaries, secrets in commit history, and exposed execution paths.",
+  };
+
+  const parts: string[] = [
+    `Perform an in-depth ${effectiveFocus} security audit of ${params.repo}.`,
+  ];
+
+  if (params.profile && params.profile.stacks.length > 0) {
+    parts.push(`Detected stacks: ${params.profile.stacks.join(", ")}.`);
+  }
+  if (params.profile && params.profile.keyFiles.length > 0) {
+    parts.push(`Prioritize these repository files: ${params.profile.keyFiles.slice(0, 8).join(", ")}.`);
+  }
+
+  parts.push(focusGuidance[effectiveFocus] || focusGuidance["red-team"]);
+  parts.push("Review recent commits for leaked credentials and cite exact file paths, line numbers, and commit SHAs.");
+
+  const inst = params.targetInstructions.trim();
+  if (inst) {
+    parts.push(`Target Instructions:\n${inst}`);
+  }
+
+  return parts.join("\n\n");
 }
 
 export type ContainerPhase =

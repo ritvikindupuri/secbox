@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  craftPromptWithGemini,
   GitHubClient,
   GitHubRepo,
   RepoCommit,
@@ -33,11 +34,14 @@ import {
 import {
   AuditTarget,
   buildSessionPrompt,
+  craftFocusPrompt,
   createSessionId,
   createTargetFromRepo,
   DEFAULT_TARGETS,
   extractSandboxTagFromTitle,
   filterRunsForTarget,
+  inspectRepoProfileFromPaths,
+  RepoTreeProfile,
   SandboxSessionRecord,
 } from "./lib/sandboxes";
 import { RunItem } from "./components/RunItem";
@@ -58,6 +62,14 @@ const CRON_PRESETS = [
 ];
 
 const RULE_FOLDERS = ["rules/semgrep", "rules/checkov", "rules/falco", "rules/yara"];
+
+const FOCUS_OPTIONS = [
+  { id: "auto", label: "Auto-detect" },
+  { id: "red-team", label: "Attack surface" },
+  { id: "cloud-sec", label: "Cloud / IAM" },
+  { id: "container-sec", label: "Containers / K8s" },
+  { id: "ai-sec", label: "AI / MCP" },
+];
 
 function loadSavedTargets(): AuditTarget[] {
   try {
@@ -125,6 +137,10 @@ export default function App() {
   const [runs, setRuns] = useState<WorkflowRun[]>([]);
   const [liveRunJobs, setLiveRunJobs] = useState<Record<number, WorkflowJob[]>>({});
   const [pendingSession, setPendingSession] = useState<SandboxSessionRecord | null>(null);
+  const [repoCache, setRepoCache] = useState<Record<string, { profile: RepoTreeProfile; readme: string }>>({});
+  const [inspectingRepo, setInspectingRepo] = useState(false);
+  const [craftingPrompt, setCraftingPrompt] = useState(false);
+  const [detectedNote, setDetectedNote] = useState("");
 
   // Schedule & Fleet
   const [fleetRepos, setFleetRepos] = useState<string[]>([]);
@@ -139,6 +155,12 @@ export default function App() {
   // Settings & Encrypted Keys
   const [geminiKeyInput, setGeminiKeyInput] = useState("");
   const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [cacheGeminiSession, setCacheGeminiSession] = useState(
+    () => Boolean(sessionStorage.getItem("secbox_gemini_session"))
+  );
+  const [sessionGeminiKey, setSessionGeminiKey] = useState(
+    () => sessionStorage.getItem("secbox_gemini_session") || ""
+  );
   const [targetTokenInput, setTargetTokenInput] = useState("");
   const [showTargetToken, setShowTargetToken] = useState(false);
   const [geminiSecretMeta, setGeminiSecretMeta] = useState<RepoSecretMeta | null>(null);
@@ -150,15 +172,6 @@ export default function App() {
     [targets, activeTargetId]
   );
 
-  // Sync launcher defaults when switching targets
-  useEffect(() => {
-    if (!activeTarget) return;
-    setRole(activeTarget.defaultRole || "auto");
-    setTargetPaths(activeTarget.defaultPaths || "");
-    setTargetRef(activeTarget.defaultRef || "");
-    setTargetCommits([]);
-  }, [activeTarget?.id]);
-
   const [owner, repo] = useMemo(() => {
     const slug = normalizeRepoInput(controlPlane);
     const parts = slug.split("/");
@@ -166,6 +179,47 @@ export default function App() {
   }, [controlPlane]);
 
   const client = useMemo(() => new GitHubClient(token), [token]);
+
+  const inspectRepoContext = useCallback(
+    async (repoSlug: string): Promise<{ profile: RepoTreeProfile; readme: string } | null> => {
+      const key = repoSlug.toLowerCase();
+      if (repoCache[key]) return repoCache[key];
+      const [tOwner, tRepo] = repoSlug.split("/");
+      if (!tOwner || !tRepo) return null;
+      setInspectingRepo(true);
+      try {
+        const [paths, readme] = await Promise.all([
+          client.getRepoTree(tOwner, tRepo),
+          client.getReadme(tOwner, tRepo),
+        ]);
+        const profile = inspectRepoProfileFromPaths(paths);
+        const entry = { profile, readme };
+        setRepoCache((prev) => ({ ...prev, [key]: entry }));
+        return entry;
+      } catch {
+        return null;
+      } finally {
+        setInspectingRepo(false);
+      }
+    },
+    [client, repoCache]
+  );
+
+  // Sync launcher defaults and inspect target stack when switching targets
+  useEffect(() => {
+    if (!activeTarget) return;
+    const defaultRole = activeTarget.defaultRole || "auto";
+    setRole(defaultRole);
+    setTargetPaths(activeTarget.defaultPaths || "");
+    setTargetRef(activeTarget.defaultRef || "");
+    setTargetCommits([]);
+    setDetectedNote("");
+    void inspectRepoContext(activeTarget.repo).then((ctx) => {
+      if (ctx) {
+        setDetectedNote(ctx.profile.summary);
+      }
+    });
+  }, [activeTarget?.id]);
 
   const refreshAll = useCallback(async () => {
     setSyncing(true);
@@ -329,6 +383,50 @@ export default function App() {
     setTargets((prev) => prev.map((t) => (t.id === activeTarget.id ? { ...t, ...patch } : t)));
   }
 
+  async function handleSelectFocus(nextRole: string) {
+    setRole(nextRole);
+    if (!activeTarget) return;
+    setCraftingPrompt(true);
+    try {
+      const ctx = await inspectRepoContext(activeTarget.repo);
+      if (ctx) setDetectedNote(ctx.profile.summary);
+      const focusOption = FOCUS_OPTIONS.find((f) => f.id === nextRole);
+      const resolvedLabel =
+        nextRole === "auto"
+          ? `Auto-detect (${ctx?.profile.resolvedRole || "red-team"})`
+          : focusOption?.label || nextRole;
+
+      if (sessionGeminiKey.trim() && ctx) {
+        try {
+          const aiCrafted = await craftPromptWithGemini({
+            apiKey: sessionGeminiKey,
+            model: primaryModel,
+            repo: activeTarget.repo,
+            focusLabel: resolvedLabel,
+            stacks: ctx.profile.stacks,
+            keyFiles: ctx.profile.keyFiles,
+            readme: ctx.readme,
+            targetInstructions: activeTarget.customInstructions,
+          });
+          setSessionPrompt(aiCrafted);
+          return;
+        } catch {
+          // fall back cleanly to deterministic context synthesis if local browser Gemini call fails
+        }
+      }
+
+      const crafted = craftFocusPrompt({
+        repo: activeTarget.repo,
+        selectedFocus: nextRole,
+        profile: ctx?.profile || null,
+        targetInstructions: activeTarget.customInstructions,
+      });
+      setSessionPrompt(crafted);
+    } finally {
+      setCraftingPrompt(false);
+    }
+  }
+
   async function launchSandboxSession() {
     if (!activeTarget) return;
     if (!token.trim()) {
@@ -339,6 +437,8 @@ export default function App() {
 
     const sessionId = createSessionId();
     const combinedPrompt = buildSessionPrompt(activeTarget.customInstructions, sessionPrompt);
+    const cachedProfile = repoCache[activeTarget.repo.toLowerCase()]?.profile;
+    const effectiveRole = role === "auto" && cachedProfile ? cachedProfile.resolvedRole : role;
 
     setSaving(true);
     setBanner(null);
@@ -349,7 +449,7 @@ export default function App() {
         session_id: sessionId,
         target_ref: targetRef.trim(),
         target_paths: targetPaths.trim(),
-        role,
+        role: effectiveRole,
         dry_run: dryRun ? "true" : "false",
         task_prompt: combinedPrompt,
       });
@@ -359,7 +459,7 @@ export default function App() {
         targetId: activeTarget.id,
         repo: activeTarget.repo,
         prompt: sessionPrompt.trim(),
-        role,
+        role: effectiveRole,
         ref: targetRef.trim(),
         paths: targetPaths.trim(),
         dryRun,
@@ -488,6 +588,10 @@ export default function App() {
     setBanner(null);
     try {
       await client.saveEncryptedSecret(owner, repo, name, plaintext.trim());
+      if (name === "GEMINI_API_KEY" && cacheGeminiSession) {
+        sessionStorage.setItem("secbox_gemini_session", plaintext.trim());
+        setSessionGeminiKey(plaintext.trim());
+      }
       clearFn("");
       setBanner({
         kind: "ok",
@@ -753,12 +857,38 @@ export default function App() {
             </header>
 
             <form className="composer" onSubmit={handleComposerSubmit}>
+              <div className="focus-strip">
+                <div className="focus-pills">
+                  <span className="focus-label">Focus</span>
+                  {FOCUS_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className={`focus-pill ${role === opt.id ? "active" : ""}`}
+                      onClick={() => void handleSelectFocus(opt.id)}
+                      disabled={craftingPrompt}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <span className="focus-status mono">
+                  {craftingPrompt
+                    ? "Crafting tailored prompt..."
+                    : inspectingRepo
+                      ? "Inspecting repo..."
+                      : detectedNote
+                        ? `Detected: ${detectedNote}`
+                        : "Click a Focus to craft prompt"}
+                </span>
+              </div>
+
               <textarea
                 className="composer-input"
                 value={sessionPrompt}
                 onChange={(e) => setSessionPrompt(e.target.value)}
                 onKeyDown={handleComposerKeyDown}
-                placeholder={`Launch an ephemeral container session on ${activeTarget.repo}... (leave blank for full commit-history + attack-surface audit, Cmd/Ctrl+Enter to run)`}
+                placeholder={`Launch an ephemeral container session on ${activeTarget.repo}... (click any Focus above to analyze the repo & craft a prompt, or Cmd/Ctrl+Enter to run)`}
               />
               <div className="composer-bar">
                 <div className="composer-controls">
@@ -799,17 +929,6 @@ export default function App() {
                     <span className="tip-bubble" role="tooltip">
                       Comma-separated folders or files inside the repo to scan (leave blank for entire repo, e.g. terraform,docker).
                     </span>
-                  </label>
-
-                  <label className="inline-ctrl">
-                    <span>Focus</span>
-                    <select value={role} onChange={(e) => setRole(e.target.value)}>
-                      <option value="auto">Auto-detect</option>
-                      <option value="red-team">Attack surface</option>
-                      <option value="cloud-sec">Cloud / IAM</option>
-                      <option value="container-sec">Containers / K8s</option>
-                      <option value="ai-sec">AI / MCP</option>
-                    </select>
                   </label>
 
                   <label className="inline-check">
@@ -1135,6 +1254,24 @@ export default function App() {
                     Encrypt &amp; Save
                   </button>
                 </div>
+                <label className="inline-check" style={{ marginTop: 4 }}>
+                  <input
+                    type="checkbox"
+                    checked={cacheGeminiSession}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setCacheGeminiSession(next);
+                      if (!next) {
+                        sessionStorage.removeItem("secbox_gemini_session");
+                        setSessionGeminiKey("");
+                      } else if (geminiKeyInput.trim()) {
+                        sessionStorage.setItem("secbox_gemini_session", geminiKeyInput.trim());
+                        setSessionGeminiKey(geminiKeyInput.trim());
+                      }
+                    }}
+                  />
+                  Also use in this tab (sessionStorage) for live AI prompt crafting on Focus click
+                </label>
               </div>
 
               <div className="field">
