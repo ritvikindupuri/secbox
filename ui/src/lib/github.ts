@@ -344,18 +344,26 @@ export async function craftPromptWithGemini(params: {
   focusLabel: string;
   stacks: string[];
   keyFiles: string[];
+  fileExcerpts: Array<{ path: string; content: string }>;
+  recentCommits: string[];
   readme: string;
   targetInstructions: string;
 }): Promise<string> {
+  const excerptBlock = params.fileExcerpts
+    .map((f) => `### ${f.path}\n\`\`\`\n${f.content.slice(0, 1400)}\n\`\`\``)
+    .join("\n\n");
+
   const promptText =
-    `You are SecBox's security architect. Analyze the repository context below and write a focused, actionable security audit prompt (under 180 words) for an automated container security runner.\n` +
+    `You are SecBox's security architect. Deeply read the repository files, commit activity, and Target Instructions below BEFORE writing a tailored security audit prompt (under 200 words) for SecBox's container runner.\n` +
     `Target Repo: ${params.repo}\n` +
-    `Requested Focus: ${params.focusLabel}\n` +
+    `Focus Lens: ${params.focusLabel}\n` +
     `Detected Stacks: ${params.stacks.join(", ") || "general"}\n` +
-    `Key Files: ${params.keyFiles.slice(0, 12).join(", ") || "(root)"}\n` +
+    `Key Files Found: ${params.keyFiles.slice(0, 12).join(", ") || "(root)"}\n` +
     `Target Instructions: ${params.targetInstructions || "None provided"}\n` +
-    (params.readme ? `\nREADME excerpt:\n${params.readme.slice(0, 1200)}\n` : "") +
-    `\nReturn ONLY the tailored audit prompt ready to send to the runner, referencing the exact files/stacks above and incorporating the Target Instructions.`;
+    (params.recentCommits.length > 0 ? `\nRecent Commits:\n${params.recentCommits.slice(0, 6).join("\n")}\n` : "") +
+    (params.readme ? `\nREADME excerpt:\n${params.readme.slice(0, 1000)}\n` : "") +
+    (excerptBlock ? `\nCode & Config Excerpts Inspected:\n${excerptBlock}\n` : "") +
+    `\nReturn ONLY the tailored security audit prompt referencing specific files, resources, functions, or risks you observed in those excerpts, plus the Target Instructions.`;
 
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(params.model)}:generateContent?key=${encodeURIComponent(params.apiKey.trim())}`,

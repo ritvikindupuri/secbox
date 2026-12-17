@@ -34,7 +34,6 @@ import {
 import {
   AuditTarget,
   buildSessionPrompt,
-  craftFocusPrompt,
   createSessionId,
   createTargetFromRepo,
   DEFAULT_TARGETS,
@@ -137,7 +136,17 @@ export default function App() {
   const [runs, setRuns] = useState<WorkflowRun[]>([]);
   const [liveRunJobs, setLiveRunJobs] = useState<Record<number, WorkflowJob[]>>({});
   const [pendingSession, setPendingSession] = useState<SandboxSessionRecord | null>(null);
-  const [repoCache, setRepoCache] = useState<Record<string, { profile: RepoTreeProfile; readme: string }>>({});
+  const [repoCache, setRepoCache] = useState<
+    Record<
+      string,
+      {
+        profile: RepoTreeProfile;
+        readme: string;
+        fileExcerpts: Array<{ path: string; content: string }>;
+        recentCommits: string[];
+      }
+    >
+  >({});
   const [inspectingRepo, setInspectingRepo] = useState(false);
   const [craftingPrompt, setCraftingPrompt] = useState(false);
   const [detectedNote, setDetectedNote] = useState("");
@@ -181,19 +190,35 @@ export default function App() {
   const client = useMemo(() => new GitHubClient(token), [token]);
 
   const inspectRepoContext = useCallback(
-    async (repoSlug: string): Promise<{ profile: RepoTreeProfile; readme: string } | null> => {
+    async (repoSlug: string) => {
       const key = repoSlug.toLowerCase();
       if (repoCache[key]) return repoCache[key];
       const [tOwner, tRepo] = repoSlug.split("/");
       if (!tOwner || !tRepo) return null;
       setInspectingRepo(true);
       try {
-        const [paths, readme] = await Promise.all([
+        const [paths, readme, commits] = await Promise.all([
           client.getRepoTree(tOwner, tRepo),
           client.getReadme(tOwner, tRepo),
+          client.listCommits(tOwner, tRepo).catch(() => [] as RepoCommit[]),
         ]);
         const profile = inspectRepoProfileFromPaths(paths);
-        const entry = { profile, readme };
+        const excerptResults = await Promise.all(
+          profile.keyFiles.slice(0, 4).map(async (relPath) => {
+            try {
+              const f = await client.getFile(tOwner, tRepo, relPath);
+              return { path: relPath, content: f.text.slice(0, 1400) };
+            } catch {
+              return null;
+            }
+          })
+        );
+        const entry = {
+          profile,
+          readme,
+          fileExcerpts: excerptResults.filter((x): x is { path: string; content: string } => x !== null),
+          recentCommits: commits.slice(0, 6).map((c) => `${c.sha.slice(0, 7)} ${c.commit.message.split("\n")[0]}`),
+        };
         setRepoCache((prev) => ({ ...prev, [key]: entry }));
         return entry;
       } catch {
@@ -386,17 +411,27 @@ export default function App() {
   async function handleSelectFocus(nextRole: string) {
     setRole(nextRole);
     if (!activeTarget) return;
+
+    // Auto-detect should inspect the repository automatically and let the 2-pass runner handle the prompt
+    // unless the user explicitly enabled a browser-tab Gemini key to preview an AI-crafted prompt here.
     setCraftingPrompt(true);
     try {
       const ctx = await inspectRepoContext(activeTarget.repo);
-      if (ctx) setDetectedNote(ctx.profile.summary);
-      const focusOption = FOCUS_OPTIONS.find((f) => f.id === nextRole);
-      const resolvedLabel =
-        nextRole === "auto"
-          ? `Auto-detect (${ctx?.profile.resolvedRole || "red-team"})`
-          : focusOption?.label || nextRole;
+      if (ctx) {
+        setDetectedNote(ctx.profile.summary);
+      }
+
+      if (nextRole === "auto" && !sessionGeminiKey.trim()) {
+        setSessionPrompt("");
+        return;
+      }
 
       if (sessionGeminiKey.trim() && ctx) {
+        const focusOption = FOCUS_OPTIONS.find((f) => f.id === nextRole);
+        const resolvedLabel =
+          nextRole === "auto"
+            ? `Auto-detect (${ctx.profile.resolvedRole})`
+            : focusOption?.label || nextRole;
         try {
           const aiCrafted = await craftPromptWithGemini({
             apiKey: sessionGeminiKey,
@@ -405,23 +440,22 @@ export default function App() {
             focusLabel: resolvedLabel,
             stacks: ctx.profile.stacks,
             keyFiles: ctx.profile.keyFiles,
+            fileExcerpts: ctx.fileExcerpts,
+            recentCommits: ctx.recentCommits,
             readme: ctx.readme,
             targetInstructions: activeTarget.customInstructions,
           });
           setSessionPrompt(aiCrafted);
           return;
-        } catch {
-          // fall back cleanly to deterministic context synthesis if local browser Gemini call fails
+        } catch (err) {
+          setBanner({
+            kind: "error",
+            text: `Live prompt analysis failed (${
+              err instanceof Error ? err.message : "check Gemini key"
+            }). Runner Pass-1 AI will still analyze on launch.`,
+          });
         }
       }
-
-      const crafted = craftFocusPrompt({
-        repo: activeTarget.repo,
-        selectedFocus: nextRole,
-        profile: ctx?.profile || null,
-        targetInstructions: activeTarget.customInstructions,
-      });
-      setSessionPrompt(crafted);
     } finally {
       setCraftingPrompt(false);
     }
@@ -874,12 +908,12 @@ export default function App() {
                 </div>
                 <span className="focus-status mono">
                   {craftingPrompt
-                    ? "Crafting tailored prompt..."
+                    ? "Analyzing repo files with Gemini..."
                     : inspectingRepo
-                      ? "Inspecting repo..."
+                      ? "Reading repo files & commits..."
                       : detectedNote
                         ? `Detected: ${detectedNote}`
-                        : "Click a Focus to craft prompt"}
+                        : "Pass-1 AI analyzes full repo on Launch"}
                 </span>
               </div>
 
@@ -888,7 +922,11 @@ export default function App() {
                 value={sessionPrompt}
                 onChange={(e) => setSessionPrompt(e.target.value)}
                 onKeyDown={handleComposerKeyDown}
-                placeholder={`Launch an ephemeral container session on ${activeTarget.repo}... (click any Focus above to analyze the repo & craft a prompt, or Cmd/Ctrl+Enter to run)`}
+                placeholder={
+                  sessionGeminiKey.trim()
+                    ? `Optional instructions for ${activeTarget.repo} (click any Focus pill above for live Gemini code analysis & prompt crafting, or Cmd/Ctrl+Enter to run)`
+                    : `Leave blank for automatic 2-pass repo analysis on ${activeTarget.repo} (or write custom notes; enable tab Gemini key in Settings for live prompt crafting here)`
+                }
               />
               <div className="composer-bar">
                 <div className="composer-controls">
