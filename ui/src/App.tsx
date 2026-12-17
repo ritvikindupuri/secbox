@@ -11,7 +11,6 @@ import {
   Play,
   Plus,
   RefreshCw,
-  Shield,
   SlidersHorizontal,
   Trash2,
   X,
@@ -742,14 +741,6 @@ export default function App() {
               <div>
                 <div className="breadcrumb">targets / {activeTarget.repo}</div>
                 <h1 className="page-title">{activeTarget.label}</h1>
-                <div className="spec-line">
-                  <span>
-                    <Shield size={12} /> Ephemeral Docker sandbox
-                  </span>
-                  <span className="mono">--network none</span>
-                  <span className="mono">--cap-drop=ALL</span>
-                  <span>Auto-destroyed on exit</span>
-                </div>
               </div>
               <a
                 className="btn btn-xs"
@@ -771,8 +762,8 @@ export default function App() {
               />
               <div className="composer-bar">
                 <div className="composer-controls">
-                  <label className="inline-ctrl">
-                    <span>Ref</span>
+                  <label className="inline-ctrl tip-wrap">
+                    <span className="tip-label">Ref</span>
                     <input
                       list="target-commits"
                       style={{ width: 118 }}
@@ -782,7 +773,11 @@ export default function App() {
                         if (targetCommits.length === 0) void loadTargetCommits(activeTarget.repo);
                       }}
                       placeholder="HEAD"
+                      aria-label="Branch, tag, or commit SHA to pin for this scan"
                     />
+                    <span className="tip-bubble" role="tooltip">
+                      Branch, tag, or commit SHA to pin (defaults to HEAD). Click to pick recent commits.
+                    </span>
                   </label>
                   <datalist id="target-commits">
                     {targetCommits.map((c) => (
@@ -792,14 +787,18 @@ export default function App() {
                     ))}
                   </datalist>
 
-                  <label className="inline-ctrl">
-                    <span>Paths</span>
+                  <label className="inline-ctrl tip-wrap">
+                    <span className="tip-label">Paths</span>
                     <input
                       style={{ width: 112 }}
                       value={targetPaths}
                       onChange={(e) => setTargetPaths(e.target.value)}
                       placeholder="all"
+                      aria-label="Optional comma-separated paths or folders inside the repo to scan"
                     />
+                    <span className="tip-bubble" role="tooltip">
+                      Comma-separated folders or files inside the repo to scan (leave blank for entire repo, e.g. terraform,docker).
+                    </span>
                   </label>
 
                   <label className="inline-ctrl">
